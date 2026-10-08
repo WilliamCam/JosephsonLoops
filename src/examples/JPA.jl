@@ -52,9 +52,7 @@ solve!(lin1)
 gain1 = 20 .* log10.(abs.(get_solution(lin1, s11, 1)))
 
 
-# ===================================================================================
-# part 2: two pumps at 4.65001 GHz and 4.85001 GHz through the same port
-# ===================================================================================
+# Can do multi-tone pumping, system size increases significantly
 
 f1, f2 = 4.65001, 4.85001
 sys2 = HarmonicSystem(jpa, (jpa.P1.source.ω, jpa.P1.source.ω₂), 2,
@@ -68,13 +66,13 @@ ps2 = merge(circuit_ps, Dict(
     jpa.P1.source.I₂ => Ip,
 ))
 
-
+# Find an appropriate inital condition by ramping drive current
 U = zeros(length(unknowns(sys2.system)))
 for frac in (0.05, 0.15, 0.3, 0.5, 0.7, 0.85, 1.0)
     p = merge(ps2, Dict(jpa.P1.source.I => frac*Ip, jpa.P1.source.I₂ => frac*Ip))
     step = HarmonicProblem(sys2, p, U₀ = U)
     solve!(step)
-    global U = real.(step.result.solution)
+    U = real.(step.result.solution)
 end
 
 # ---- small signal gain around the two pump working point -----------------------------
