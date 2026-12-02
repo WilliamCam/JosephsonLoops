@@ -1,4 +1,10 @@
- 
+# DC SQUID: flux to voltage responsivity.
+#
+# Two junctions in a loop with a DC bias current, threaded by external flux, voltage read
+# across R2. The time domain solve gives the quasistatic responsivity dV/dΦ. The SQUID then
+# runs at its own Josephson frequency, so the working point comes from autonomous harmonic
+# balance, which solves for that frequency, and the flux response around it comes from the
+# linearisation, read at the upper sideband from the carrier out to 1 GHz offset.
 using JosephsonLoops, ModelingToolkit, Plots
 @parameters ωHB
 
@@ -27,9 +33,7 @@ ps = Dict{Num,Float64}(
 function mean_voltage(φₑ)
     p = merge(ps, Dict{Num,Float64}(squid.Φₑ1.Φₑ => φₑ))
     sol = tsolve(squid, guesses, p, (0.0, 10e-9) .* ωc; guesses)
-    first_fit = cld(length(sol.t), 2)
-    v = p[squid.R2.r] .* sol[squid.R2.i] .* (Rj * Ic)
-    return sum(v[first_fit:end]) / length(v[first_fit:end])
+    return p[squid.R2.r] * time_average(sol, squid.R2.i) * (Rj * Ic)
 end
 
 V₋, V₊ = mean_voltage(π / 2 - δφ), mean_voltage(π / 2 + δφ)
@@ -42,14 +46,7 @@ theory_μV_per_Φ0 = Rj / Lsq * Φ0 * 1e6
 # through 1 GHz offset. This is flux-to-voltage responsivity in V/Φ₀, not power gain.
 tspan = (0.0, 10e-9) .* ωc
 tsol = tsolve(squid, guesses, ps, tspan; guesses)
-function late_phase_rate(t, φ)
-    i = cld(length(t), 2)
-    x, y = t[i:end], φ[i:end]
-    xc, yc = x .- sum(x) / length(x), y .- sum(y) / length(y)
-    sum(xc .* yc) / sum(abs2, xc)
-end
-ω0_guess = (abs(late_phase_rate(tsol.t, tsol[squid.J1.φ])) +
-            abs(late_phase_rate(tsol.t, tsol[squid.J2.φ]))) / 2
+ω0_guess = (abs(mean_rate(tsol, squid.J1.φ)) + abs(mean_rate(tsol, squid.J2.φ))) / 2
 
 sys = HarmonicSystem(squid, ωHB, 2;
     autonomous=true,
@@ -71,3 +68,9 @@ JosephsonLoops.solve!(lin)
 V_per_Φ0 = 2π * Rj * Ic .* get_solution(lin, squid.R2.r * squid.R2.i, 1)
 @assert all(isfinite, real.(V_per_Φ0)) && all(isfinite, imag.(V_per_Φ0)) "Non-finite flux response"
 
+# ---- figure: flux response against offset from the carrier ---------------------------------
+p = plot(f_gain ./ 1e9, abs.(V_per_Φ0) .* 1e6, lw = 2, label = false,
+         xlabel = "Offset from the carrier (GHz)", ylabel = "|dV/dΦ| (μV/Φ₀)",
+         title = "DC SQUID flux response, bias 1.8 Ic at Φ₀/4")
+savefig(p, joinpath(pkgdir(JosephsonLoops), "docs", "images", "dc-squid.png"))
+display(p)

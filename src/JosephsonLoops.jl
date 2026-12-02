@@ -36,5 +36,6 @@ export process_netlist, build_circuit,
     tsolve,                                                           
     HarmonicSystem, HarmonicProblem, LinearisedProblem, solve!,       
     get_solution, perturbation_response, get_HB_scattering_matrix,    
+    time_average, mean_rate,
     Φ₀
 end 

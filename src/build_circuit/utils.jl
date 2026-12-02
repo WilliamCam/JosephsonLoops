@@ -49,6 +49,46 @@ function tsolve(model, u0, param_pairs, tspan; DAE=false, solver_opts = Rodas5()
     return sol                                                  #Return the solved ODEProblem
 end
 
+"""
+    time_average(sol, expr; discard = 0.5)
+
+Mean of a model variable or expression over the end of a time domain solution. The first
+`discard` fraction of the record is left out so that the start-up transient does not enter
+the average. The result is in the same normalised units as the solution.
+
+# Example
+
+V_mean = time_average(tsol, R2.i) * R₀*I₀    # average current through R2, in amps
+
+"""
+function time_average(sol, expr; discard = 0.5)
+    y = sol[expr]
+    i = max(1, ceil(Int, discard*length(y)))
+    return sum(@view y[i:end]) / (length(y) - i + 1)
+end
+
+"""
+    mean_rate(sol, expr; discard = 0.5)
+
+Least squares slope of a model variable against time over the end of a time domain
+solution, ignoring the first `discard` fraction of the record. For a running Josephson phase
+this is the average rate of the phase, which is the oscillation frequency in normalised
+units and a starting guess for autonomous harmonic balance.
+
+# Example
+
+ω0_guess = mean_rate(tsol, J1.φ)
+
+"""
+function mean_rate(sol, expr; discard = 0.5)
+    y = sol[expr]
+    i = max(1, ceil(Int, discard*length(y)))
+    x, v = sol.t[i:end], y[i:end]
+    xc = x .- sum(x)/length(x)
+    vc = v .- sum(v)/length(v)
+    return sum(xc .* vc) / sum(abs2, xc)
+end
+
 #Plot a current or voltage of a component (resistor or capacitor)
 function tplot(sol::ODESolution, c, model; units = "volts")
     if units == "amps"
