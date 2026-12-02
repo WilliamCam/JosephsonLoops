@@ -50,43 +50,40 @@ function tsolve(model, u0, param_pairs, tspan; DAE=false, solver_opts = Rodas5()
 end
 
 """
-    time_average(sol, expr; discard = 0.5)
+    mean_voltage(sol, expr; discard = 0.5)
 
-Mean of a model variable or expression over the end of a time domain solution. The first
-`discard` fraction of the record is left out so that the start-up transient does not enter
-the average. The result is in the same normalised units as the solution.
+Average of a voltage, or any other model variable or expression, over the end of a time
+domain solution. The first `discard` fraction of the record is left out so that the start-up
+transient does not enter the average. The result is in the normalised units of the solution.
 
 # Example
 
-V_mean = time_average(tsol, R2.i) * R₀*I₀    # average current through R2, in amps
+V = mean_voltage(tsol, R2.r*R2.i) * R₀*I₀    # average voltage across R2, in volts
 
 """
-function time_average(sol, expr; discard = 0.5)
+function mean_voltage(sol, expr; discard = 0.5)
     y = sol[expr]
     i = max(1, ceil(Int, discard*length(y)))
     return sum(@view y[i:end]) / (length(y) - i + 1)
 end
 
 """
-    mean_rate(sol, expr; discard = 0.5)
+    late_phase_rate(t, φ)
 
-Least squares slope of a model variable against time over the end of a time domain
-solution, ignoring the first `discard` fraction of the record. For a running Josephson phase
-this is the average rate of the phase, which is the oscillation frequency in normalised
-units and a starting guess for autonomous harmonic balance.
+Least squares slope of `φ` against `t` over the second half of the record. For a running
+Josephson phase this is its average rate, which is the oscillation frequency in normalised
+units and the starting guess that autonomous harmonic balance needs.
 
 # Example
 
-ω0_guess = mean_rate(tsol, J1.φ)
+ω0_guess = late_phase_rate(tsol.t, tsol[J1.φ])
 
 """
-function mean_rate(sol, expr; discard = 0.5)
-    y = sol[expr]
-    i = max(1, ceil(Int, discard*length(y)))
-    x, v = sol.t[i:end], y[i:end]
-    xc = x .- sum(x)/length(x)
-    vc = v .- sum(v)/length(v)
-    return sum(xc .* vc) / sum(abs2, xc)
+function late_phase_rate(t, φ)
+    i = cld(length(t), 2)
+    x, y = t[i:end], φ[i:end]
+    xc, yc = x .- sum(x) / length(x), y .- sum(y) / length(y)
+    return sum(xc .* yc) / sum(abs2, xc)
 end
 
 #Plot a current or voltage of a component (resistor or capacitor)

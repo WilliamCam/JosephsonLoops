@@ -30,13 +30,13 @@ ps = Dict{Num,Float64}(
 # Average voltage after transients for small static flux offsets estimates the
 # quasistatic responsivity without resolving the GHz carrier as a probe.
 δφ = 1e-3
-function mean_voltage(φₑ)
+function voltage_at(φₑ)
     p = merge(ps, Dict{Num,Float64}(squid.Φₑ1.Φₑ => φₑ))
     sol = tsolve(squid, guesses, p, (0.0, 10e-9) .* ωc; guesses)
-    return p[squid.R2.r] * time_average(sol, squid.R2.i) * (Rj * Ic)
+    return mean_voltage(sol, squid.R2.r * squid.R2.i) * (Rj * Ic)
 end
 
-V₋, V₊ = mean_voltage(π / 2 - δφ), mean_voltage(π / 2 + δφ)
+V₋, V₊ = voltage_at(π / 2 - δφ), voltage_at(π / 2 + δφ)
 model_μV_per_Φ0 = abs(V₊ - V₋) / (2δφ) * 2π * 1e6
 theory_μV_per_Φ0 = Rj / Lsq * Φ0 * 1e6
 βL_paper = Lsq * Ic / Φ0
@@ -46,7 +46,8 @@ theory_μV_per_Φ0 = Rj / Lsq * Φ0 * 1e6
 # through 1 GHz offset. This is flux-to-voltage responsivity in V/Φ₀, not power gain.
 tspan = (0.0, 10e-9) .* ωc
 tsol = tsolve(squid, guesses, ps, tspan; guesses)
-ω0_guess = (abs(mean_rate(tsol, squid.J1.φ)) + abs(mean_rate(tsol, squid.J2.φ))) / 2
+ω0_guess = (abs(late_phase_rate(tsol.t, tsol[squid.J1.φ])) +
+            abs(late_phase_rate(tsol.t, tsol[squid.J2.φ]))) / 2
 
 sys = HarmonicSystem(squid, ωHB, 2;
     autonomous=true,
