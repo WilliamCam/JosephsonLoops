@@ -119,6 +119,15 @@ function Base.show(io::IO, problem::HarmonicProblem)
         ", result_size=", size(problem.result.solution), ")")
 end
 
+# gauge-free DC coefficients can make the Newton jacobian singular; fall back to LM, as in the linearised solve
+function solve_working_point(prob; kwargs...)
+    try
+        ModelingToolkit.solve(prob; kwargs...)
+    catch
+        ModelingToolkit.solve(prob, NonlinearSolve.LevenbergMarquardt(); kwargs...)
+    end
+end
+
 """
     solve!(harmonic_problem::HarmonicProblem; continuation=true)
 
@@ -130,9 +139,9 @@ This is what lets a sweep follow a nonlinear branch, such as a Duffing response 
 hysteretic SQUID. When a multi dimensional sweep begins a new row it resets to `U₀` and
 prints `Paused continuation`.
 
-!!! warning
-    Keyword arguments are not forwarded correctly to the underlying solver, so solver options
-    and algorithm choice cannot be passed through this method.
+Keyword arguments other than `continuation` go to the nonlinear solver. If the default
+solver fails at a sweep point, that point is retried with Levenberg-Marquardt, as the
+linearised solve does.
 
 # Returns
 - the solution array, also reachable as `harmonic_problem.result.solution`. Read it with
@@ -148,7 +157,7 @@ function solve!(harmonic_problem::HarmonicProblem; continuation::Bool = true, kw
     working_prob = remake(nonlinear_prob; u0 = copy(harmonic_problem.U₀))
 
     if isnothing(sweep_space)
-        sol = ModelingToolkit.solve(working_prob, kwargs...)
+        sol = solve_working_point(working_prob; kwargs...)
         result[:] .= sol.u
     else
         param_keys = [sweep_space[d].first for d in eachindex(sweep_space)]
@@ -166,7 +175,7 @@ function solve!(harmonic_problem::HarmonicProblem; continuation::Bool = true, kw
   
             update_parameters!(working_prob, current_params)
             #TODO: This should be made into a parallel Ensemble sweep using DiffEq.jl
-            sol = ModelingToolkit.solve(working_prob, kwargs...)
+            sol = solve_working_point(working_prob; kwargs...)
             for var_idx in axes(result, 1)
                 full_idx = CartesianIndex(var_idx, cart_index.I...)
                 result[full_idx] = sol.u[var_idx]

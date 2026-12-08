@@ -15,13 +15,12 @@ squid, _, guesses = build_circuit(process_netlist(loops, ext_flux=[true, false, 
 Φ0 = JosephsonLoops.Φ₀
 Ic, Rj, Lsq = 6.3e-6, 6.0, 200e-12
 ωc = Rj * Ic / (Φ0 / 2π)
-βC_paper = 1.0 # Assumed: the paper gives βC ≈ 1 as optimum guidance, not device Cj.
-Cj_assumed = βC_paper * Φ0 / (π * Ic * Rj^2)
+βC = 1.0 # Assumed: the paper gives βC ≈ 1 as optimum guidance, not device Cj.
 
 ps = Dict{Num,Float64}(
     squid.Idc.I => 1.8, squid.Idc.ω => 0.0,
     squid.Lt.βL => 2π * Lsq * Ic / Φ0, # Model uses flux units Φ0/(2π); Lt is total Lsq.
-    squid.J1.βc => 2βC_paper, squid.J2.βc => 2βC_paper,
+    squid.J1.βc => 2βC, squid.J2.βc => 2βC,
     squid.J1.r => 1.0, squid.J2.r => 1.0, # Rj/Rj
     squid.R2.r => 1.0, # Assumed readout load Rload = Rj; not specified in the paper.
     squid.Φₑ1.Φₑ => π / 2, # Φ0/4 in model units.
@@ -30,13 +29,16 @@ ps = Dict{Num,Float64}(
 # Average voltage after transients for small static flux offsets estimates the
 # quasistatic responsivity without resolving the GHz carrier as a probe.
 δφ = 1e-3
-function voltage_at(φₑ)
-    p = merge(ps, Dict{Num,Float64}(squid.Φₑ1.Φₑ => φₑ))
-    sol = tsolve(squid, guesses, p, (0.0, 10e-9) .* ωc; guesses)
-    return mean_voltage(sol, squid.R2.r * squid.R2.i) * (Rj * Ic)
-end
 
-V₋, V₊ = voltage_at(π / 2 - δφ), voltage_at(π / 2 + δφ)
+ps[squid.Φₑ1.Φₑ] => π / 2 - δφ
+sol = tsolve(squid, guesses, ps, (0.0, 10e-9) .* ωc; guesses)
+V₋ = mean_voltage(sol, squid.R2.r * squid.R2.i) * (Rj * Ic)
+
+ps[squid.Φₑ1.Φₑ] => π / 2 + δφ
+sol = tsolve(squid, guesses, ps, (0.0, 10e-9) .* ωc; guesses)
+V₊ = mean_voltage(sol, squid.R2.r * squid.R2.i) * (Rj * Ic)
+
+
 model_μV_per_Φ0 = abs(V₊ - V₋) / (2δφ) * 2π * 1e6
 theory_μV_per_Φ0 = Rj / Lsq * Φ0 * 1e6
 βL_paper = Lsq * Ic / Φ0
