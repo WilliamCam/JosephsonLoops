@@ -1,4 +1,14 @@
-
+# Josephson parametric amplifier: one pump, then two pumps through the same port.
+#
+# One loop holding a 50 ohm port, a 100 fF coupling capacitor and a junction of 1000 pH
+# shunted by 1000 fF. Part 1 pumps it at 4.75 GHz and reads the gain seen by a weak probe
+# swept across the pump. Part 2 pumps the same circuit at 4.65 and 4.85 GHz, both tones
+# entering through the one port, and reads the gain again.
+#
+# Both parts use the same two steps: HarmonicSystem builds the Fourier ansatz and its
+# jacobians once; LinearisedProblem gives the probe response around the pumped working point,
+# from which S11 is read. The two pump case ramps the pumps up in steps, because a strongly
+# driven circuit has more than one steady state and a cold solve can land on the wrong one.
 
 using JosephsonLoops
 using ModelingToolkit
@@ -31,9 +41,9 @@ f_vec = collect(4.5:0.001:5.0)
 
 s11 = get_HB_scattering_matrix(jpa, '1', '1')[1]
 
-# ===================================================================================
+  
 # part 1: one pump at 4.75001 GHz
-# ===================================================================================
+  
 ps1 = merge(circuit_ps, Dict(
     jpa.P1.source.ω => GHz(4.75001),
     jpa.P1.source.I => 11.3e-9/I₀,
@@ -50,15 +60,12 @@ S11_pump = get_solution(prob1, s11, 1)
 lin1 = LinearisedProblem(sys1, ps1, δU1, Ω_vec)
 solve!(lin1)
 gain1 = 20 .* log10.(abs.(get_solution(lin1, s11, 1)))
-
-
 # Can do multi-tone pumping, system size increases significantly
-
 f1, f2 = 4.65001, 4.85001
 sys2 = HarmonicSystem(jpa, (jpa.P1.source.ω, jpa.P1.source.ω₂), 2,
                       determine_jacobian = true, intermod_order = 3, tones = (f1*1e9, f2*1e9))
 
-Ip = 2*1.7*0.00565e-6/I₀           # 1.7 x 5.65 nA per pump in the reference, one sided
+Ip = 2*1.7*0.00565e-6/I₀           # 19.2 nA peak per pump
 ps2 = merge(circuit_ps, Dict(
     jpa.P1.source.ω  => GHz(f1),
     jpa.P1.source.I  => Ip,
@@ -80,7 +87,11 @@ end
 lin2 = LinearisedProblem(sys2, ps2, δU2, Ω_vec, U₀ = U)
 solve!(lin2)
 gain2 = 20 .* log10.(abs.(get_solution(lin2, s11, 1)))
-report("two pumps", gain2)
+
+for (label, g) in (("one pump", gain1), ("two pumps", gain2))
+    k = argmax(g)
+    println(label, ": peak gain ", round(g[k], digits = 3), " dB at ", f_vec[k], " GHz")
+end
 
 # ---- figure -------------------------------------------------------------------------
 p = plot(f_vec, gain1, lw = 2, label = "one pump, 4.75 GHz",

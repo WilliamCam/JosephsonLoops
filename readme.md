@@ -3,7 +3,7 @@
 JosephsonLoops.jl is an open source package for simulating lumped element superconducting
 circuits containing Josephson junctions. The idea is built upon a mesh analysis formulation
 utilising a common closed loop law for both normal and superconducting loops. Taking inspiration
-from academic works [1] as well as other packages like [JosepshonCircuits.jl](https://github.com/kpobrien/JosephsonCircuits.jl), This package was developed during a PhD
+from academic works [1] as well as other packages like [JosephsonCircuits.jl](https://github.com/kpobrien/JosephsonCircuits.jl), This package was developed during a PhD
 project to try and better model strongly coupled SQUID circuits. 
 
 There are many solutions for this sort of thing out there, however this package can
@@ -17,21 +17,20 @@ variables can be read back from a solution.
 
 ## Main Features
 
-JosephsonLoops.jl excels at solving the classical equations of motion for strongly pumpep
+JosephsonLoops.jl excels at solving the classical equations of motion for strongly pumped
 non-linear systems.
 
-- Time domain simulations of lumped element superconducting circuits using DifferntialEquations.jl
+- Time domain simulations of lumped element superconducting circuits using DifferentialEquations.jl
 - Harmonic balance simulations solved with the full nonlinearity using collocation, the sin($\theta$) term is not Taylor expanded, so
-  strongly pumped operating points and their harmonics are accuratley captured.
+  strongly pumped operating points and their harmonics are accurately captured.
 - Small signal analysis using linearisation around a working point.
-- Multi-tone hamronic balance and three wave mixing.
+- Multi-tone harmonic balance and three wave mixing.
 - External flux and mutual inductance are part of the netlist, because the formulation is
-  written in loop currents, making this formulation a natural choice for flux-coupled squid circuits.
+  written in loop currents, making this formulation a natural choice for flux-coupled SQUID circuits.
 
 ## Contents
 
 - [Why loop currents](#why-loop-currents)
-- [Acausal, symbolic components](#acausal-symbolic-components)
 - [Installation](#installation)
 - [Quick start](#quick-start)
 - [Defining a circuit](#defining-a-circuit)
@@ -44,112 +43,19 @@ non-linear systems.
   - [Josephson parametric amplifier](#josephson-parametric-amplifier)
   - [rf-SQUID coupler](#rf-squid-coupler)
   - [Driven Duffing oscillator](#driven-duffing-oscillator)
+- [Writing components](#writing-components)
 - [Current status](#current-status)
 
 ## Why loop currents
 
-Most harmonic balance simulators for superconducting circuits use a nodal
-formulation. They solve for node fluxes. JosephsonLoops.jl uses a mesh formulation instead.
-It solves for loop currents, and the circuit is entered as a list of loops rather than as a
-list of node pairs.
+JosephsonLoops.jl solves for loop currents, and a circuit is entered as a list of loops
+rather than as a list of node pairs. Two things follow from this.
 
-Two practical consequences follow from this.
-
-External flux is a first class part of the netlist. You mark which loops are threaded by
-external flux and set the flux directly as a parameter. In a nodal formulation, applying
-external flux normally requires a DC current source at an extra port coupled through a
-mutual inductor, plus a large parallel inductor to keep the DC node flux from floating.
+External flux is part of the netlist. You mark which loops are threaded by external flux and
+set the flux directly as a parameter, then sweep it like any other parameter.
 
 Flux quantisation is enforced by construction, because each loop equation is a statement
 about the flux around that loop.
-
-## Acausal, symbolic components
-
-Nothing in the component library is a hand written stamp. Each component is a
-ModelingToolkit model that states its own physics and nothing else, and the circuit is the
-set of connections between them. The solver never sees a circuit; it sees a system of
-equations.
-
-A loop is a connector carrying the flux delivered to that loop and the loop's mesh current.
-
-```julia
-@connector Loop begin
-    Φ(t), [connect = Flow]
-    iₘ(t)
-end
-```
-
-Every two terminal element extends a common `Branch`, which sits between two loops. The
-branch current is the difference of the two mesh currents, the flux leaving one loop enters
-the other, and the branch phase is the flux it delivers. A component then adds its one
-constitutive equation.
-
-```julia
-@mtkmodel Branch begin
-    @components begin
-        in = Loop()
-        out = Loop()
-    end
-    @variables begin
-        φ(t)
-        i(t)
-    end
-    @equations begin
-        i ~ in.iₘ - out.iₘ
-        0 ~ in.Φ + out.Φ
-        φ ~ out.Φ
-    end
-end
-
-@mtkmodel Capacitor begin
-    @extend Branch()
-    @parameters begin
-        βc = 1.0
-    end
-    @equations begin
-        D2(φ) ~ i/βc
-    end
-end
-```
-
-Because the components are acausal, larger parts are built by composition rather than by
-deriving new equations. A port is nothing more than a resistor and a current source
-connected in parallel, with the port current and voltage exposed as variables.
-
-```julia
-@mtkmodel Port begin
-    @components begin
-        Rₙ = Resistor()
-        source = CurrentSource()
-        in = Loop()
-        out = Loop()
-    end
-    @variables begin
-        i(t), [irreducible = true]
-        dφ(t), [irreducible = true]
-    end
-    @equations begin
-        connect(source.in, Rₙ.in)
-        i ~ source.i - Rₙ.i
-        dφ ~ D(Rₙ.φ)
-        connect(Rₙ.out, in)
-        connect(source.out, out)
-    end
-end
-```
-
-A custom subcomponent is written the same way: extend `Branch` with a new constitutive
-equation, or compose existing components as the port does. The harmonic balance and time
-domain solvers accept any ModelingToolkit system, so a circuit assembled by hand from such
-components, or a bare differential equation with no circuit at all, goes through exactly the
-same code path as a netlist. The Duffing oscillator example is that case. The netlist parser
-itself recognises the six prefixes listed under Defining a circuit, so a new component type
-is used through a hand assembled model or by giving it a prefix in `build_circuit`.
-
-The symbolic pipeline continues past the model. The Fourier ansatz is substituted
-symbolically, the collocation residuals and the three jacobians of the linearised problem
-are symbolic matrices, and a solved problem can be queried with any expression of the
-model's variables and parameters, which is described under Reading any expression.
 
 ## Installation
 
@@ -167,11 +73,9 @@ using Pkg
 Pkg.develop(path = "path/to/JosephsonLoops")
 ```
 
-Julia 1.12 or later is required. The floor comes from the `LinearAlgebra = "1.12.0"` compat
-entry, since that stdlib tracks the Julia version. The simulation path is built on
-ModelingToolkit, Symbolics, NonlinearSolve and DifferentialEquations, and figures use Plots.
-The first build of a harmonic system is a symbolic operation, so expect the first call in a
-session to be slow.
+Julia 1.12 or later is required. The package is built on ModelingToolkit, Symbolics,
+NonlinearSolve and DifferentialEquations, and the examples use Plots for figures. Building a
+harmonic system is a symbolic operation, so the first call in a session takes a while.
 
 The public API is exported: `process_netlist`, `build_circuit`, `tsolve`, `HarmonicSystem`,
 `HarmonicProblem`, `LinearisedProblem`, `solve!`, `get_solution`, `perturbation_response`,
@@ -215,8 +119,7 @@ ps = Dict(
 # harmonic balance with 2 harmonics of the drive
 sys = HarmonicSystem(jpa, jpa.P1.source.ω, 2)
 
-# sweep the drive frequency, removed here from the fixed parameters. delete! mutates, so
-# the copy keeps ps intact for later use
+# sweep the drive frequency, so it is removed from the fixed parameters
 ω_vec = collect(2π*(4.5:0.001:5.0)*1e9/ωc)
 sweep_params = delete!(copy(ps), jpa.P1.source.ω)
 prob = HarmonicProblem(sys, sweep_params, parameter_sweep = [jpa.P1.source.ω => ω_vec])
@@ -326,17 +229,10 @@ plot(tsol[model.C1.i] .* I₀)
 DAE instead of an ODE. The solution is indexed by any variable of the model, as
 `tsol[model.C1.i]` above.
 
-This matters for three kinds of question that a steady state solver cannot answer. A start
-up transient, a pulsed drive or a sudden change of bias is a time domain problem by nature.
-A bistable circuit reaches one of its states depending on how it got there, which a time
-domain solve shows directly. And a harmonic balance result at a strongly pumped working
-point deserves a check against a solver that makes no assumption about the form of the
-solution: integrate the same circuit from rest, wait for the transient to die, and compare
-the amplitude of the last periods with the harmonic balance fundamental. The amplifier
-example does exactly that and finds agreement to 0.42 percent.
-
-Time domain solves are far slower than harmonic balance for steady state sweeps, which is
-the reason harmonic balance exists.
+Use it for start-up transients, pulsed drives and bistable circuits, where the answer depends
+on how the circuit got there, and to check a harmonic balance working point: integrate the
+same circuit from rest and compare the settled amplitude with the harmonic balance
+fundamental. For steady state sweeps, harmonic balance is far faster.
 
 ## Harmonic balance
 
@@ -353,9 +249,9 @@ sys = HarmonicSystem(model, model.P1.source.ω, N; determine_jacobian = false)
 ```
 
 `N` is the number of harmonics of the drive retained in the basis. `N = 2` keeps DC, the
-fundamental and the second harmonic. Increasing `N` improves accuracy and costs build time.
-For the parametric amplifier below, `N = 2` gives 13.119 dB and `N = 3` gives 13.295 dB
-against a reference value of 13.301 dB, so `N = 3` is converged for that circuit.
+fundamental and the second harmonic. Increasing `N` improves accuracy and costs build time,
+so raise it until the result stops changing. For the parametric amplifier below the peak gain
+moves from 13.12 dB at `N = 2` to 13.30 dB at `N = 3` and does not change at `N = 4`.
 
 Set `determine_jacobian = true` if you intend to do small signal analysis afterwards. This
 builds the additional matrices the linearised solver needs. It also forces `tearing = false`,
@@ -374,12 +270,6 @@ converged solution, which is what lets a sweep follow a nonlinear branch. Passin
 one pair sweeps a grid, and `get_solution` then returns an array with one axis per swept
 parameter.
 
-The examples delete the swept parameter from `ps` first. That is a convenience, not a
-requirement: every component parameter carries a default, so the problem can be built without
-it. A parameter with no default, such as one declared with `@parameters` on a differential
-equation of your own, must still be given a value, because the problem is built before the
-sweep starts.
-
 ### Two tones
 
 Pass a tuple of two drive parameters to build a two tone system.
@@ -395,32 +285,14 @@ sys = HarmonicSystem(model, (model.P1.source.ω, model.P1.source.ω₂), 2,
 the basis holds only pure harmonics of each tone. Raising it admits mixing products `(m, n)`
 at frequency `m*ω1 + n*ω2` subject to `m + |n| <= intermod_order`, which is where parametric
 conversion between the tones actually happens. For the doubly pumped amplifier below the peak
-gain is 15.2 dB at order 0, 11.8 at order 2 and 10.57 at order 3, converging onto the
-reference value of 10.553 dB. Order 0 is not a useful setting for a strongly driven circuit.
+gain is 15.2 dB at order 0, 11.8 at order 2 and 10.57 at order 3, where it has converged.
+Order 0 is not a useful setting for a strongly driven circuit.
 
-`tones` takes the two drive frequencies as plain numbers. Only their ratio is used, so any
-consistent unit works. The backend inspects that ratio and chooses a collocation grid.
-
-If the ratio is close to a small rational number, the two tones share a common base frequency
-`ω0` with `ω1 = p*ω0` and `ω2 = q*ω0`. Every mixing product is then an integer harmonic of
-`ω0`, one period of `ω0` is a valid sampling window, and a one dimensional grid is exact. The
-frequencies above rationalise to 93:97, which moves the second tone by 430 Hz. The chosen
-ratio and the size of that shift are reported when the system is built, and `ω₂` should be
-set to the shifted value so that the parameter and the grid agree.
-
-If the ratio is not close to a small rational number, or if `tones` is omitted, the backend
-falls back to sampling the two tone phases independently, so both drive frequencies stay
-symbolic and no shift is applied to either tone.
-
-The grid choice only matters once the basis is converged. At `intermod_order = 0` the result
-is several dB out at the gain peak whatever the grid, because the basis does not contain the
-mixing products that carry the parametric conversion.
-
-Two keyword arguments tune the choice. `commensurate_tol` is the relative tolerance for
-accepting a rational ratio, and defaults to `1e-6`. `max_denominator` caps the integers that
-may be used, and defaults to `1000`. A third argument, `oversample`, increases the number of
-collocation points beyond the minimum, which pushes aliased content off the occupied basis
-slots.
+`tones` gives the two drive frequencies as plain numbers. Only their ratio matters, so any
+consistent unit works. The backend uses that ratio to choose the sampling grid and reports its
+choice when the system is built; if it shifts the second tone slightly to make the ratio exact,
+set `ω₂` to the reported value. The keywords that tune this choice are described in the
+`HarmonicSystem` docstring.
 
 ### Working points
 
@@ -492,11 +364,8 @@ The optional `U₀` is the working point computed above. `get_solution` then ret
 complex response at each probe frequency, for a variable or for any expression, as described
 above.
 
-Internally the linearised operator is assembled from three symbolic jacobians. A probe at
-frequency `Ω = ω1 + δ` puts a slowly rotating envelope on every Fourier coefficient. Because
-the circuit equations contain second time derivatives, the operator is exactly quadratic in
-the detuning, and the solved matrix is `J₀ - iδJ₁ - δ²J₂`. The series terminates, so the
-linearised response is exact in the detuning for the chosen basis.
+The circuit equations are second order in time, so the linearised response is exact in the
+probe detuning for the chosen basis; nothing is expanded in the detuning.
 
 ## Examples
 
@@ -577,9 +446,56 @@ any window that still contains the linear resonance, so it is left out.
 
 Script: `src/examples/duffing-oscillator.jl`.
 
+## Writing components
+
+Every component is an acausal ModelingToolkit model that states its own equation, and the
+circuit is the set of connections between them. A loop is a connector carrying the flux
+delivered to it and its mesh current. Every two terminal element extends a common `Branch`
+between two loops, which fixes the branch current as the difference of the two mesh currents
+and the branch phase as the flux it delivers; the component then adds one equation.
+
+```julia
+@connector Loop begin
+    Φ(t), [connect = Flow]
+    iₘ(t)
+end
+
+@mtkmodel Branch begin
+    @components begin
+        in = Loop()
+        out = Loop()
+    end
+    @variables begin
+        φ(t)
+        i(t)
+    end
+    @equations begin
+        i ~ in.iₘ - out.iₘ
+        0 ~ in.Φ + out.Φ
+        φ ~ out.Φ
+    end
+end
+
+@mtkmodel Capacitor begin
+    @extend Branch()
+    @parameters begin
+        βc = 1.0
+    end
+    @equations begin
+        D2(φ) ~ i/βc
+    end
+end
+```
+
+A port is a resistor and a current source composed in parallel, with the port current and
+voltage exposed as variables. To add a component, extend `Branch` with a new equation or
+compose existing components the way the port does, then use it in a hand assembled model or
+give it a prefix in `build_circuit`. The solvers accept any ModelingToolkit system, which is
+what the Duffing oscillator example relies on.
+
 ## Current status
 
-This package is under active development as part of a honors thesis. The following areas are
+This package is under active development as part of an honours thesis. The following areas are
 known to be incomplete.
 
 Large junction arrays are not practical yet. The symbolic build of a harmonic system grows

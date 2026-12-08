@@ -49,6 +49,43 @@ function tsolve(model, u0, param_pairs, tspan; DAE=false, solver_opts = Rodas5()
     return sol                                                  #Return the solved ODEProblem
 end
 
+"""
+    mean_voltage(sol, expr; discard = 0.5)
+
+Average of a voltage, or any other model variable or expression, over the end of a time
+domain solution. The first `discard` fraction of the record is left out so that the start-up
+transient does not enter the average. The result is in the normalised units of the solution.
+
+# Example
+
+V = mean_voltage(tsol, R2.r*R2.i) * R₀*I₀    # average voltage across R2, in volts
+
+"""
+function mean_voltage(sol, expr; discard = 0.5)
+    y = sol[expr]
+    i = max(1, ceil(Int, discard*length(y)))
+    return sum(@view y[i:end]) / (length(y) - i + 1)
+end
+
+"""
+    late_phase_rate(t, φ)
+
+Least squares slope of `φ` against `t` over the second half of the record. For a running
+Josephson phase this is its average rate, which is the oscillation frequency in normalised
+units and the starting guess that autonomous harmonic balance needs.
+
+# Example
+
+ω0_guess = late_phase_rate(tsol.t, tsol[J1.φ])
+
+"""
+function late_phase_rate(t, φ)
+    i = cld(length(t), 2)
+    x, y = t[i:end], φ[i:end]
+    xc, yc = x .- sum(x) / length(x), y .- sum(y) / length(y)
+    return sum(xc .* yc) / sum(abs2, xc)
+end
+
 #Plot a current or voltage of a component (resistor or capacitor)
 function tplot(sol::ODESolution, c, model; units = "volts")
     if units == "amps"
