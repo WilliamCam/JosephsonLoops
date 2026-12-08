@@ -91,12 +91,64 @@ function expression_for_var(h_sys::HarmonicSystem, var::Num, order::Union{Int,Tu
     if order !== nothing
         pump_index, signal_index = order
         ωp, ωs = h_sys.ω
+        if nonlinear_in_coefficients(expr, fourier_coefficients(h_sys))
+            # an observed variable such as a junction current contains sin(φ) of the ansatz;
+            # its Fourier component has to be projected numerically, not read off as a
+            # polynomial coefficient, which silently drops the nonlinear part
+            if isequal(ωs, Num(0))
+                return project_on_harmonic(expr, pump_index, ωp, h_sys.N)
+            else
+                @warn "get_solution: $var is nonlinear in the harmonic ansatz and the two tone " *
+                      "projection is not implemented; the nonlinear part is dropped"
+            end
+        end
         I = Symbolics.coeff(expr, cos((pump_index * ωp + signal_index * ωs)*t))
         Q = Symbolics.coeff(expr, sin((pump_index * ωp + signal_index * ωs)*t))
         return Num.(I + 1im*Q)
     else
         return Num.(expr)
     end
+end
+
+# the symbols the harmonic ansatz is written in, i.e. the unknowns of the harmonic balance problem
+function fourier_coefficients(h_sys::HarmonicSystem)
+    coefficients = Set{Any}()
+    for ansatz in h_sys.harmonic_ansatz, v in Symbolics.get_variables(ansatz)
+        isequal(v, Symbolics.unwrap(t)) && continue
+        any(ω -> isequal(v, Symbolics.unwrap(ω)), h_sys.ω) && continue
+        push!(coefficients, Symbolics.unwrap(v))
+    end
+    return coefficients
+end
+
+# true if the expression is not a linear combination of the Fourier coefficients: a product of
+# two of them, a coefficient in a denominator, or any function of them such as sin, cos or ^
+function nonlinear_in_coefficients(expr, coefficients)
+    ex = Symbolics.unwrap(expr)
+    involves(e) = any(v -> any(c -> isequal(c, Symbolics.unwrap(v)), coefficients), Symbolics.get_variables(e))
+    Symbolics.iscall(ex) || return false
+    op, args = Symbolics.operation(ex), Symbolics.arguments(ex)
+    if op === (+) || op === (-)
+        return any(a -> nonlinear_in_coefficients(a, coefficients), args)
+    elseif op === (*)
+        return count(involves, args) > 1 || any(a -> nonlinear_in_coefficients(a, coefficients), args)
+    elseif op === (/)
+        return involves(args[2]) || nonlinear_in_coefficients(args[1], coefficients)
+    else
+        return involves(ex)
+    end
+end
+
+# the (cos, sin) component at harmonic k of a single tone expression, by sampling one period on
+# a grid and taking the discrete Fourier sum, which is how the harmonic balance residual itself is
+# formed. The grid is finer than the ansatz so the harmonics of the nonlinearity do not alias.
+function project_on_harmonic(expr, k::Int, ω::Num, N::Int)
+    Nt = 4N + 1
+    θ = 2π .* (0:Nt-1) ./ Nt
+    samples = [Symbolics.substitute(expr, Dict(t => θn / ω)) for θn in θ]
+    I = Symbolics.unwrap(sum(samples .* cos.(k .* θ)) * (k == 0 ? 1 : 2) / Nt)
+    Q = Symbolics.unwrap(sum(samples .* sin.(k .* θ)) * 2 / Nt)
+    return Num.(I + 1im*Q)          # same form as the coefficient path above
 end
 
 

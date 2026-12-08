@@ -125,6 +125,7 @@ transmission_down_dB = zeros(length(drive_frequencies_GHz), length(drive_amplitu
 driven_passband_frequency = zeros(length(drive_amplitudes))
 stored_energy = zeros(length(drive_amplitudes))
 squid_current = zeros(length(drive_amplitudes))                 # amplitude at the passband, in units of I₀
+squid_phase = zeros(length(drive_amplitudes))                   # swing of the junction phase at the passband, radians
 hysteresis_width = zeros(length(drive_amplitudes))              # frequency range where the two sweeps differ, GHz
 starting_state = zeros(length(unknowns(drive_system.system)))   # each amplitude starts from the previous one's solution
 
@@ -167,12 +168,14 @@ for (drive_index, drive_amplitude) in enumerate(drive_amplitudes)
     resonator_voltage = abs(port2_voltage[peak_index]) *
                         sqrt(1 + 1/(drive_frequencies[peak_index]*parameters[purcell_filter.Cout.βc])^2) * R₀*I₀
     stored_energy[drive_index] = 0.5 * total_capacitance * resonator_voltage^2      # at the passband, joules
-    squid_current[drive_index] = abs(get_solution(sweep_up, purcell_filter.J1.i, 1)[peak_index] +
-                                     get_solution(sweep_up, purcell_filter.J2.i, 1)[peak_index])
+    # the inductor is in series with the SQUID, so it carries the SQUID current
+    squid_current[drive_index] = abs(get_solution(sweep_up, purcell_filter.Lr.i, 1)[peak_index])
+    squid_phase[drive_index] = abs(get_solution(sweep_up, purcell_filter.J1.φ, 1)[peak_index])
 end
 for drive_index in eachindex(drive_amplitudes)
     println("drive ", drive_amplitudes[drive_index], " I₀: passband ", round(driven_passband_frequency[drive_index], digits = 4),
-            " GHz, SQUID current ", round(squid_current[drive_index], digits = 2), " I₀, stored energy ",
+            " GHz, SQUID current ", round(squid_current[drive_index], digits = 2), " I₀, phase swing ",
+            round(squid_phase[drive_index], digits = 2), " rad, stored energy ",
             round(stored_energy[drive_index]*1e21, digits = 4), " zJ, hysteresis over ",
             round(hysteresis_width[drive_index]*1e3, digits = 0), " MHz")
 end
