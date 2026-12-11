@@ -126,6 +126,7 @@ end
 function nonlinear_in_coefficients(expr, coefficients)
     ex = Symbolics.unwrap(expr)
     involves(e) = any(v -> any(c -> isequal(c, Symbolics.unwrap(v)), coefficients), Symbolics.get_variables(e))
+    any(c -> isequal(c, ex), coefficients) && return false   # a coefficient on its own (an array element is a call)
     Symbolics.iscall(ex) || return false
     op, args = Symbolics.operation(ex), Symbolics.arguments(ex)
     if op === (+) || op === (-)
