@@ -268,7 +268,7 @@ end
 function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0, single_tone = false)
     K = length(states)
     @assert Np >= 1 "Need at least one pump harmonic"
-    coeff_labels = 'A':'Z'
+    @assert K >= 1 "Need at least one state variable"
     intermod_order > Np ? indices = diamond_truncation_indices(intermod_order) : indices = full_indices(Np, intermod_order, single_tone = single_tone)
     #TODO: add optinal argument to remove DC term
     N_terms = length(indices) - 1
@@ -277,20 +277,20 @@ function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0,
     d2_dc_terms = @variables d2_DC[1:K]
     #TODO: bigger system size
     fourier_basis_map = Dict{Num, FourierBasis}()
-    @assert K < 13 "Have run out of letters in alphabet for state variables... will fix later"
     for k in 1:K
         cur_DC_term = DC[k]
-        cos_labels, sin_labels = Symbol(coeff_labels[2*k-1]), Symbol(coeff_labels[2*k])
+        # unique programmatic labels so any number of states is supported
+        cos_labels, sin_labels = Symbol(:fbcos, k), Symbol(:fbsin, k)
         cos_sym_arr = (@variables $cos_labels[1:N_terms])[1]
         sin_sym_arr = (@variables $sin_labels[1:N_terms])[1]
 
         cur_d_DC_term = d_DC[k]
-        d_cos_labels, d_sin_labels = Symbol('d' * coeff_labels[2*k-1]), Symbol('d' * coeff_labels[2*k])
+        d_cos_labels, d_sin_labels = Symbol(:dfbcos, k), Symbol(:dfbsin, k)
         d_cos_sym_arr = (@variables $d_cos_labels[1:N_terms])[1]
         d_sin_sym_arr = (@variables $d_sin_labels[1:N_terms])[1]
 
         cur_d2_DC_term = d2_DC[k]
-        d2_cos_labels, d2_sin_labels = Symbol("d2" * coeff_labels[2*k-1]), Symbol("d2" * coeff_labels[2*k])
+        d2_cos_labels, d2_sin_labels = Symbol(:d2fbcos, k), Symbol(:d2fbsin, k)
         d2_cos_sym_arr = (@variables $d2_cos_labels[1:N_terms])[1]
         d2_sin_sym_arr = (@variables $d2_sin_labels[1:N_terms])[1]
 
