@@ -279,18 +279,17 @@ function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0,
     fourier_basis_map = Dict{Num, FourierBasis}()
     for k in 1:K
         cur_DC_term = DC[k]
-        # unique programmatic labels so any number of states is supported
-        cos_labels, sin_labels = Symbol(:fbcos, k), Symbol(:fbsin, k)
+        cos_labels, sin_labels = Symbol(:A, k), Symbol(:B, k)
         cos_sym_arr = (@variables $cos_labels[1:N_terms])[1]
         sin_sym_arr = (@variables $sin_labels[1:N_terms])[1]
 
         cur_d_DC_term = d_DC[k]
-        d_cos_labels, d_sin_labels = Symbol(:dfbcos, k), Symbol(:dfbsin, k)
+        d_cos_labels, d_sin_labels = Symbol(:dA, k), Symbol(:dB, k)
         d_cos_sym_arr = (@variables $d_cos_labels[1:N_terms])[1]
         d_sin_sym_arr = (@variables $d_sin_labels[1:N_terms])[1]
 
         cur_d2_DC_term = d2_DC[k]
-        d2_cos_labels, d2_sin_labels = Symbol(:d2fbcos, k), Symbol(:d2fbsin, k)
+        d2_cos_labels, d2_sin_labels = Symbol(:d2A, k), Symbol(:d2B, k)
         d2_cos_sym_arr = (@variables $d2_cos_labels[1:N_terms])[1]
         d2_sin_sym_arr = (@variables $d2_sin_labels[1:N_terms])[1]
 
