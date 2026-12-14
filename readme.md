@@ -507,7 +507,10 @@ Parameter sweeps in `LinearisedProblem` are not implemented. Passing `parameter_
 the result but the sweep branch of `solve!` raises an error, so linear component sweeps still
 require re-solving the working point.
 
-There is no test suite. Correctness is currently established by the examples above.
+There is a small unit test suite in `test/runtests.jl` covering a one-loop RLC circuit
+whose inductance is a Josephson junction. It checks the netlist build, the harmonic-balance
+fundamental against the linearised junction response, and the time-domain settled amplitude.
+Run it with `Pkg.test()`.
 
 Building a `LinearisedProblem` substitutes the harmonic system's symbolic jacobians numerically
 each time, so a sweep that constructs one per point is dominated by that cost rather than by the
