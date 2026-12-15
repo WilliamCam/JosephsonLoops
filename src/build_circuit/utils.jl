@@ -208,7 +208,33 @@ function ensemble_parameter_sweep(
     return sol
 end
 
-#Utility to port parameters over to another model
+"""
+    transfer_parameters(parameters, model) -> Dict{Num,Float64}
+
+Port values from a parameter dictionary such as `ps` onto the matching parameters of
+`model`, matching by fully qualified name (`"P1₊source₊ω"`, `"J1₊βc"`, ...). This lets a
+circuit be rebuilt with some of the same components without rebuilding the dictionary from
+scratch.
+
+Parameters of `model` that have no source value keep their defaults, and source entries
+that name no parameter of `model` are ignored.
+
+# Example
+
+```julia
+model, u0, guesses = build_circuit(process_netlist(loops))
+ps = transfer_parameters(other_ps, model)
+```
+"""
+function transfer_parameters(parameters::AbstractDict, model)
+    source_values = Dict(string(parameter) => value for (parameter, value) in parameters)
+    ported = Dict{Num,Float64}()
+    for parameter in ModelingToolkit.parameters(model)
+        value = get(source_values, string(parameter), nothing)
+        value === nothing || (ported[parameter] = value)
+    end
+    return ported
+end
 
 
 
