@@ -134,4 +134,5 @@ p2 = Plots.plot(Ω, response, lw = 2, label = false,
               xlabel = "Probe frequency Ω", ylabel = "|x(Ω)| / 2",
               title = "Small signal response around ω = $(round(ωp, digits = 3))")
 p = Plots.plot(p1, p2, layout = (2, 1), size = (760, 720), left_margin = 8Plots.mm)
+Plots.savefig(p, joinpath(pkgdir(JosephsonLoops), "docs", "images", "duffing-oscillator.png"))
 display(p)

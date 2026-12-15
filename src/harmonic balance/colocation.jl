@@ -161,11 +161,11 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
     residuals = Equation[]
     harmonic_eqs = eqs
 
+    vars = Num[]   # every Fourier coefficient, state by state: dc, then cos and sin per harmonic
     if jac
         d_residuals = Equation[]
         dvars = Num[]
         d2vars = Num[]
-        vars = Num[]
         jac_subs = Dict{Num, Num}()
     end
     
@@ -178,6 +178,11 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
         harmonic_state = harmonic_solution(cur_fourier_basis, ω1, ω2, tvar; drift)
         push!(X, harmonic_state)
 
+        push!(vars, cur_fourier_basis.dc_coeff)
+        for n in 1:N_terms-1
+            push!(vars, cur_fourier_basis.cos_coeffs[n], cur_fourier_basis.sin_coeffs[n])
+        end
+
         #derivatives
         if jac
             dX, d2X = harmonic_solution_symbolic_derrivative(cur_fourier_basis, ω1, ω2, tvar;
@@ -185,11 +190,9 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
             jac_subs[Differential(tvar)(Differential(tvar)(states[k]))] = d2X
             jac_subs[Differential(tvar)(states[k])]                     = dX
             jac_subs[states[k]]                                         = harmonic_state
-            push!(vars, cur_fourier_basis.dc_coeff)
             push!(dvars, cur_fourier_basis.d_dc_coeff)
             push!(d2vars, cur_fourier_basis.d2_dc_coeff)
             for n in 1:N_terms-1
-                push!(vars, cur_fourier_basis.cos_coeffs[n], cur_fourier_basis.sin_coeffs[n])
                 push!(dvars, cur_fourier_basis.d_cos_coeffs[n], cur_fourier_basis.d_sin_coeffs[n])
                 push!(d2vars, cur_fourier_basis.d2_cos_coeffs[n], cur_fourier_basis.d2_sin_coeffs[n])
             end
@@ -223,15 +226,26 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
     projected = single_tone ? rotate_to_harmonic_frame(M, N, Nt, residuals) :
                 torus ? rotate_to_harmonic_frame(M, indices_ac, Nt1, Nt2, residuals) :
                         rotate_to_harmonic_frame(M, n_ints, Nt, residuals)
-    drop_rows = Int[]
+
+    # Two DC degeneracies go, and they belong to different things. A DC row that is an
+    # identity (the DC balance of a series capacitor, whose current has no DC part by
+    # construction) is removed. A DC coefficient that appears in no equation (a phase that
+    # enters only through its derivatives, so a gauge) has its column removed. Rows belong to
+    # equations and columns to states, and the equations are not in state order, so the two are
+    # found separately: pairing them by position dropped the junction's DC balance in the JPA
+    # and left its DC phase free. The row test is numeric because derivative terms in a DC row
+    # cancel only once the samples are summed: the row's gradient in the coefficients at a
+    # generic point is compared with that of the next row of its block.
     block_rows = 2 * N_terms - 1
-    projected_vars = reduce(vcat, (Symbolics.get_variables(expr) for expr in projected))
-    for k in 1:M
-        dc_coeff = Symbolics.unwrap(basis_map[states[k]].dc_coeff)
-        if !any(var -> isequal(var, dc_coeff), projected_vars)
-            push!(drop_rows, (k - 1) * block_rows + 1)
-        end
-    end
+    dc_rows = [(k - 1) * block_rows + 1 for k in 1:M]
+    gradients = Symbolics.jacobian(projected[vcat(dc_rows, dc_rows .+ 1)], vars)
+    point = Dict(v => 0.37 + 0.53 * i for (i, v) in enumerate(Symbolics.get_variables(sum(gradients))))
+    gradient_size = norm.(eachrow(Float64.(Symbolics.value.(substitute(gradients, point)))))
+    drop_rows = [dc_rows[k] for k in 1:M if gradient_size[k] <= 1e-9 * gradient_size[M + k]]
+    in_equations = Symbolics.get_variables(sum(projected))
+    drop_cols = [dc_rows[k] for k in 1:M if !var_is_in(in_equations, Symbolics.unwrap(basis_map[states[k]].dc_coeff))]
+    length(drop_rows) == length(drop_cols) ||
+        @warn "harmonic balance: $(length(drop_rows)) DC rows are identities but $(length(drop_cols)) DC coefficients are gauges, so the system is not square"
     keep_rows = setdiff(eachindex(projected), drop_rows)
     @named sys = NonlinearSystem([expr ~ 0 for expr in projected[keep_rows]])
     if jac
@@ -241,10 +255,10 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
         rotated_system = rotated_system[keep_rows]
         J0, J1, J2 = build_jacobians(rotated_system, vars, dvars, d2vars)
         keep_cols = trues(length(vars))
-        keep_cols[drop_rows] .= false
+        keep_cols[drop_cols] .= false
         J0, J1, J2 = J0[:, keep_cols], J1[:, keep_cols], J2[:, keep_cols]
-        return sys, X, basis_map, (J0, J1, J2)
+        return sys, X, basis_map, (J0, J1, J2), keep_rows
     else
-        return sys, X, basis_map, nothing
+        return sys, X, basis_map, nothing, keep_rows
     end
 end

@@ -33,6 +33,26 @@ function var_index(vars::Vector, target_var::Num)
     return findfirst(x->isequal(x, target_var),vars)
 end
 
+"""
+    get_HB_scattering_matrix(model, i::Char, j::Char) -> Matrix{Num}
+
+Symbolic scattering parameter between ports `Pi` and `Pj` of `model`, as the ratio of the
+reflected and incident wave amplitudes. Both waves are built from the port states, the port
+voltage `P.dφ` and the port current `P.i`, and the port resistance `P.Rₙ.r`. The result is a
+matrix of expressions in the model variables, not a number: evaluate it on a harmonic balance
+working point with [`get_solution`](@ref) or on a linearised response with
+[`perturbation_response`](@ref) to obtain its value at each frequency.
+
+Ports are named by their index character, `'1'` or `'2'`. One and two port networks are
+accepted and the port reference resistances are assumed equal. The two port case has a known
+limitation, listed under current status.
+
+# Example
+
+```julia
+s11 = get_HB_scattering_matrix(jpa, '1', '1')[1]
+```
+"""
 function get_HB_scattering_matrix(model::System,i::Char,j::Char)
     port_i_sym = Symbol('P'*i)
     port_j_sym = Symbol('P'*j)

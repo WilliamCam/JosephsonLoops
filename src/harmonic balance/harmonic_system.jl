@@ -27,6 +27,7 @@ struct HarmonicSystem
     variable_map::Dict{Num, FourierBasis}
     jacobian::Union{Tuple{Matrix{Num}, Matrix{Num}}, Tuple{Matrix{Num}, Matrix{Num}, Matrix{Num}}, Nothing}
     autonomous_frequency::Union{Num,Nothing}
+    kept_rows::Vector{Int}   # rows of the projected residual that made it into `system`, the DC identities removed
 end
 
 struct HarmonicResult
@@ -353,7 +354,7 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     tvar = Num(ModelingToolkit.get_iv(sys))
     eqs, states, _, _ = get_full_equations(sys)
 
-    nonlinear_sys, X, variable_map, jac = harmonic_equation(eqs, Num.(states), tvar, ω, N;
+    nonlinear_sys, X, variable_map, jac, kept_rows = harmonic_equation(eqs, Num.(states), tvar, ω, N;
         jac=determine_jacobian, intermod_order=intermod_order, commensurate=commensurate,
         oversample=oversample, drifting_states=drifting_states)
     
@@ -382,5 +383,5 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     @named nonlinear_sys = NonlinearSystem(built_equations, sys_vars, parameters(sys))
     complete_sys = tearing ? mtkcompile(nonlinear_sys) : complete(nonlinear_sys)
 
-    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency)
+    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency, kept_rows)
 end

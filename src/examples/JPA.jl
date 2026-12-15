@@ -94,8 +94,10 @@ for (label, g) in (("one pump", gain1), ("two pumps", gain2))
 end
 
 # ---- figure -------------------------------------------------------------------------
-p = plot(f_vec, gain1, lw = 2, label = "one pump, 4.75 GHz",
+using Plots
+p = Plots.plot(f_vec, gain1, lw = 2, label = "one pump, 4.75 GHz",
          xlabel = "Frequency (GHz)", ylabel = "|S₁₁| (dB)", title = "JPA gain", legend = :topright)
 plot!(p, f_vec, gain2, lw = 2, label = "two pumps, 4.65 and 4.85 GHz")
-savefig(p, joinpath(pkgdir(JosephsonLoops), "docs", "images", "jpa.png"))
+savefig(p, joinpath(pkgdir(JosephsonLoops), "docs", "images", "jpa.png"))        # readme
+savefig(p, joinpath(pkgdir(JosephsonLoops), "docs", "src", "images", "jpa.png")) # docs site
 display(p)

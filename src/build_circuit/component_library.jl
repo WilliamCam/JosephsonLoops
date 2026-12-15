@@ -1,4 +1,4 @@
-using ModelingToolkit, Symbolics, ModelingToolkitStandardLibrary.Blocks
+using ModelingToolkit, Symbolics
 
 const Φ₀ = 2.067833848e-15              #Flux quantum
 

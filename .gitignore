@@ -13,3 +13,4 @@ Manifest.toml
 
 # output written by the examples and the reference export scripts
 /jl_*.csv
+/docs/site/

@@ -1,0 +1,9 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+JosephsonLoops = "fb07e101-5a60-4408-9312-698af44306dd"
+
+[sources]
+JosephsonLoops = {path = ".."}
+
+[compat]
+Documenter = "1"

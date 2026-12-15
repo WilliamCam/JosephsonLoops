@@ -86,4 +86,5 @@ for (jβ, βL) in enumerate(βL_vals)
     plot!(p, f_vals, S21_dB[:, jβ], lw = 2, label = "βL = $(βL)")
 end
 
+savefig(p, joinpath(pkgdir(JosephsonLoops), "docs", "images", "rf-squid-coupler.png"))
 display(p)

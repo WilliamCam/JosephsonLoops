@@ -358,15 +358,9 @@ function perturbation_response(h_sys::HarmonicSystem, source_param::Num, paramet
             U[base + 2n - 2] -= amplitude * (Q + im * I)
         end
     end
-    system_unknowns = unknowns(h_sys.system)
-    keep_rows = trues(length(U))
-    for (k, state) in enumerate(states)
-        dc_coeff = Symbolics.unwrap(h_sys.variable_map[state].dc_coeff)
-        if !any(var -> isequal(var, dc_coeff), system_unknowns)
-            keep_rows[(k - 1) * Nt + 1] = false
-        end
-    end
-    return U[keep_rows]
+    # the same rows the harmonic system kept, so that the perturbation lines up with the
+    # equations whatever order the compiled equations came in
+    return U[h_sys.kept_rows]
 end
 
 # NOTE: a second apply_harmonic_expression! used to sit here, dispatching on LinearProblem,

@@ -87,27 +87,6 @@ function late_phase_rate(t, φ)
 end
 
 #Plot a current or voltage of a component (resistor or capacitor)
-function tplot(sol::ODESolution, c, model; units = "volts")
-    if units == "amps"
-        y = sol[c.i][2:end]
-        ylabel = "Current (A)"
-        label = string(c.i)
-    elseif units == "volts"
-        y = 1/(sol.t[2]-sol.t[1]) * Φ₀/(2.0*pi) * diff(sol[c.φ])
-        ylabel = "Voltage  (V)"
-        label = replace(string(c.φ), "φ" => "v")
-    elseif units[1] == 'S'
-        @assert length(units) == 3 "Error: Please state scattering parameter in form 'Sij'"
-        port_i, i = units[2], parse(Int, units[2])
-        port_j, j = units[3], parse(Int, units[3])
-        S = get_HB_scattering_matrix(model, port_i, port_j)
-        y = sol[S[i,j]]
-        ylabel = units
-        label = nothing
-    end
-    plot(sol.t[2:end], y, xlabel = "Time (s)", ylabel = ylabel, label = label)
-end
-
 # The scattering matrix helper lives in src/harmonic balance/utils.jl as
 # get_HB_scattering_matrix. The copy that used to sit here read component fields
 # (Rsrc.R, dθ) that no component in this package defines, so it threw on every model

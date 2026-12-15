@@ -1,10 +1,9 @@
 
 module JosephsonLoops
 
-using ModelingToolkit, Plots, DifferentialEquations, Symbolics, DataStructures, LinearAlgebra, NonlinearSolve
+using ModelingToolkit, DifferentialEquations, Symbolics, DataStructures, LinearAlgebra, NonlinearSolve
 using SymbolicUtils
 using NonlinearSolve
-using BenchmarkTools
 using StaticArrays
 
 
