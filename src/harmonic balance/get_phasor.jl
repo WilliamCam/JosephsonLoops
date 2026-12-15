@@ -8,7 +8,6 @@ function substitute_to_fixpoint(expr, subs; max_iters = 20, transform = identity
     return expr
 end
 
-
 """
     get_solution(h_prob::HarmonicProblem, expression, order=1; time_domain_solution=false)
 
@@ -46,7 +45,7 @@ function get_solution(h_prob::HarmonicProblem, expression::Num, order::Union{Int
     if length(expr_vars) > 1
         sub_dict = Dict{Num,Num}()
         for var in expr_vars
-            #TODO assert var is in parameters or observed or states
+
             if var_is_in(parameters(h_prob.harmonic_system.system), var)
                 continue
             end
@@ -64,8 +63,6 @@ function get_solution(h_prob::HarmonicProblem, expression::Num, order::Union{Int
     return output_arr
 end
 
-
-#  Harmonic expressions
 """
 Retrieves the expression for target harmonic specified to some order by either pulling directly from
 the state variables via h_sys.variable_map, or by using reconstruct_from_observed() if the the target variable 'var'
@@ -92,9 +89,7 @@ function expression_for_var(h_sys::HarmonicSystem, var::Num, order::Union{Int,Tu
         pump_index, signal_index = order
         ωp, ωs = h_sys.ω
         if nonlinear_in_coefficients(expr, fourier_coefficients(h_sys))
-            # an observed variable such as a junction current contains sin(φ) of the ansatz;
-            # its Fourier component has to be projected numerically, not read off as a
-            # polynomial coefficient, which silently drops the nonlinear part
+
             if isequal(ωs, Num(0))
                 return project_on_harmonic(expr, pump_index, ωp, h_sys.N)
             else
@@ -110,7 +105,6 @@ function expression_for_var(h_sys::HarmonicSystem, var::Num, order::Union{Int,Tu
     end
 end
 
-# the symbols the harmonic ansatz is written in, i.e. the unknowns of the harmonic balance problem
 function fourier_coefficients(h_sys::HarmonicSystem)
     coefficients = Set{Any}()
     for ansatz in h_sys.harmonic_ansatz, v in Symbolics.get_variables(ansatz)
@@ -121,8 +115,6 @@ function fourier_coefficients(h_sys::HarmonicSystem)
     return coefficients
 end
 
-# true if the expression is not a linear combination of the Fourier coefficients: a product of
-# two of them, a coefficient in a denominator, or any function of them such as sin, cos or ^
 function nonlinear_in_coefficients(expr, coefficients)
     ex = Symbolics.unwrap(expr)
     involves(e) = any(v -> any(c -> isequal(c, Symbolics.unwrap(v)), coefficients), Symbolics.get_variables(e))
@@ -139,22 +131,18 @@ function nonlinear_in_coefficients(expr, coefficients)
     end
 end
 
-# the (cos, sin) component at harmonic k of a single tone expression, by sampling one period on
-# a grid and taking the discrete Fourier sum, which is how the harmonic balance residual itself is
-# formed. The grid is finer than the ansatz so the harmonics of the nonlinearity do not alias.
 function project_on_harmonic(expr, k::Int, ω::Num, N::Int)
     Nt = 4N + 1
     θ = 2π .* (0:Nt-1) ./ Nt
     samples = [Symbolics.substitute(expr, Dict(t => θn / ω)) for θn in θ]
     I = Symbolics.unwrap(sum(samples .* cos.(k .* θ)) * (k == 0 ? 1 : 2) / Nt)
     Q = Symbolics.unwrap(sum(samples .* sin.(k .* θ)) * 2 / Nt)
-    return Num.(I + 1im*Q)          # same form as the coefficient path above
+    return Num.(I + 1im*Q)
 end
-
 
 function reconstruct_from_observed(h_sys::HarmonicSystem, observed_var::Num)
     hs = h_sys
-    #TODO: Are the observed equations of the harmonic system (i.e. observed(hs.system)) necessary ?
+
     observed_map = Dict{Any, Any}(Symbolics.unwrap(eq.lhs) => Symbolics.unwrap(eq.rhs)
                                   for sys in (hs.time_domain_system, hs.system) for eq in observed(sys))
     var_symbol = Symbolics.unwrap(observed_var)
@@ -177,7 +165,6 @@ function reconstruct_from_observed(h_sys::HarmonicSystem, observed_var::Num)
     return simplify(reconstructed_expr)
 end
 
-
 function apply_harmonic_expression!(output::AbstractArray, h_prob, expression::Complex{Num})
     system = h_prob.harmonic_system.system
     result = h_prob.result.solution
@@ -194,9 +181,7 @@ function apply_harmonic_expression!(output::AbstractArray, h_prob, expression::C
 
             for (idx, param_sweep) in enumerate(sweep)
                 p_vals = last(param_sweep)
-                # each swept parameter is indexed by ITS OWN axis of the grid. Indexing
-                # every one of them with a single running counter happens to be right for a
-                # one dimensional sweep and runs off the end of the second vector otherwise.
+
                 input_vec[state_len + idx] = p_vals[cart_index[idx]]
             end
 

@@ -9,10 +9,6 @@ function sample_collocation_grid!(residuals, Nt, res_expr, ω1, tvar)
     end
 end
 
-# Two dimensional phase sampler for arbitrary tone ratios: the residual's trig has been
-# retagged from (m·ω1+n·ω2)·t to the independent phases m·θ1+n·θ2, so every sample is
-# a pure number while ω1, ω2 stay fully symbolic. Sample order (i outer, j inner) must
-# match the 2D rotate_to_harmonic_frame column order.
 function sample_collocation_grid_2D!(residuals, Nt1, Nt2, res_expr, θ1, θ2)
     for i in 0:(Nt1-1), j in 0:(Nt2-1)
         res_at = substitute(res_expr, Dict(θ1 => (2π*i)/Nt1, θ2 => (2π*j)/Nt2))
@@ -37,13 +33,11 @@ function harmonic_solution_symbolic_derrivative(fourier_basis::FourierBasis, ω1
         tvar::Num; drift::Int=0)
     indices = fourier_basis.fourier_indicies
     N = length(indices)-1
-    # must mirror harmonic_solution's quadrature convention (sin_coeffs on cos,
-    # cos_coeffs on sin): the jacobian substitutes X and its derivatives into the same
-    # equations, so both builders have to agree on which array carries which quadrature.
+
     cos_fourier, sin_fourier = fourier_basis.sin_coeffs, fourier_basis.cos_coeffs
     dcos_fourier, dsin_fourier = fourier_basis.d_sin_coeffs, fourier_basis.d_cos_coeffs
     d2cos_fourier, d2sin_fourier = fourier_basis.d2_sin_coeffs, fourier_basis.d2_cos_coeffs
-    #TODO: Remove derrivative variable of DC term
+
     dc_of_t = (@variables dc(tvar))[1]
     d_dc_of_t = (@variables d_dc(t))[1]
     d2_dc_of_t = (@variables d2_dc(tvar))[1]
@@ -63,17 +57,17 @@ function harmonic_solution_symbolic_derrivative(fourier_basis::FourierBasis, ω1
         Dict([var_t => sym for (var_t,sym) in zip(d2_cos_of_t, d2cos_fourier)]),
         Dict([var_t => sym for (var_t,sym) in zip(d2_sin_of_t, d2sin_fourier)])
     )
-    #Retrieves symbolic expressions and collects all Num's for determiniation of jacobian
-    X = dc_of_t # Start with the DC term A₁
+
+    X = dc_of_t
     dX = d_dc_of_t + drift * ω1
     d2X = d2_dc_of_t
     for n in 1:N
-        pump_index, signal_index = indices[n+1] # ignore DC index
+        pump_index, signal_index = indices[n+1]
         @assert (pump_index, signal_index) !== (0,0) "Attempting to create harmonic from DC index"
         x_harmonic = cos_of_t[n] * cos((pump_index * ω1 + signal_index * ω2)*tvar)
         x_harmonic += sin_of_t[n] * sin((pump_index * ω1 + signal_index * ω2)*tvar)
         X += x_harmonic
-        #dXdt
+
         dX_harmonic = expand_derivatives(D(x_harmonic))
         dX_harmonic_of_t = substitute(dX_harmonic, 
             Dict([
@@ -110,7 +104,7 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
         any(s -> isequal(s, state), states) ||
             throw(ArgumentError("drifting state $state is not a state in this system"))
     end
-    # isequal, not ==: Num == Num is symbolic when ω2 is a real frequency symbol
+
     single_tone = isequal(ω2, Num(0))
 
     basis_map = construct_fourier_basis(N, states, intermod_order = intermod_order, single_tone = single_tone)
@@ -119,17 +113,14 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
     if !single_tone
         indices_ac = basis_map[states[1]].fourier_indicies[2:end]
         if commensurate !== nothing
-            # 1D commensurate grid: ω1 = p·ω0, ω2 = q·ω0, every slot an integer harmonic
+
             p, q = commensurate
             n_ints = [m * p + n * q for (m, n) in indices_ac]
 
-            # oversample raises the scan floor so out-of-basis mixing products (which the
-            # selector does NOT track — it only keeps the basis slots collision-free
-            # among themselves) tend to fold onto empty rows instead of occupied slots
             Nt_floor = oversample * (2 * N_terms - 1)
             Nt_two_tone = 0
             for cand in Nt_floor:max(2 * maximum(abs.(n_ints)) + 1, Nt_floor + 2 * N_terms)
-                folded = [mod.(n_ints, cand); mod.(.-n_ints, cand)]  # where each slot's ± harmonics land
+                folded = [mod.(n_ints, cand); mod.(.-n_ints, cand)]
                 if !any(iszero, folded) && allunique(folded)
                     Nt_two_tone = cand
                     break
@@ -137,14 +128,7 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
             end
             @assert Nt_two_tone > 0 "mixing products collide at every grid size — change (p, q) or the truncation"
         else
-            # Two dimensional phase grid: any tone ratio, ω1/ω2 stay symbolic. The two
-            # phases are sampled independently at their per-axis Nyquist sizes, and the
-            # slot trig is retagged from (m·ω1+n·ω2)·t to m·θ1+n·θ2 before sampling —
-            # the tones never meet a trig argument, so no rational ratio is needed.
-            # oversample > 1 pushes the nonlinearity's out-of-basis mixing products onto
-            # empty grid rows instead of aliasing them onto basis slots (measured: the
-            # minimal grid shifts the intermod-0 JPA peak by 3.5 dB via (3,0) folding
-            # onto (2,0)'s conjugate)
+
             Nt1 = 2 * oversample * maximum(abs(m) for (m, n) in indices_ac) + 1
             Nt2 = 2 * oversample * maximum(abs(n) for (m, n) in indices_ac) + 1
             θ1 = Symbolics.variable(:θ_torus_1)
@@ -161,7 +145,7 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
     residuals = Equation[]
     harmonic_eqs = eqs
 
-    vars = Num[]   # every Fourier coefficient, state by state: dc, then cos and sin per harmonic
+    vars = Num[]
     if jac
         d_residuals = Equation[]
         dvars = Num[]
@@ -173,7 +157,6 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
         cur_state = states[k]
         cur_fourier_basis = basis_map[cur_state]
 
-        #ansatz
         drift = get(drifting_states, cur_state, 0)
         harmonic_state = harmonic_solution(cur_fourier_basis, ω1, ω2, tvar; drift)
         push!(X, harmonic_state)
@@ -183,7 +166,6 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
             push!(vars, cur_fourier_basis.cos_coeffs[n], cur_fourier_basis.sin_coeffs[n])
         end
 
-        #derivatives
         if jac
             dX, d2X = harmonic_solution_symbolic_derrivative(cur_fourier_basis, ω1, ω2, tvar;
                 drift)
@@ -205,8 +187,7 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
     if jac
         d_harmonic_eqs = substitute(eqs, jac_subs)
     end
-    # 1D grids (single-tone / commensurate): sample over one period, ω2 pinned rational.
-    # 2D grid: retag the slot trig to θ1/θ2 and sample the phase lattice.
+
     torus = !single_tone && commensurate === nothing
     Nt = single_tone ? 2*N_terms-1 : (torus ? Nt1*Nt2 : Nt_two_tone)
     ω_grid = (single_tone || torus) ? ω1 : (1 // p) * ω1
@@ -227,38 +208,33 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
                 torus ? rotate_to_harmonic_frame(M, indices_ac, Nt1, Nt2, residuals) :
                         rotate_to_harmonic_frame(M, n_ints, Nt, residuals)
 
-    # Two DC degeneracies go, and they belong to different things. A DC row that is an
-    # identity (the DC balance of a series capacitor, whose current has no DC part by
-    # construction) is removed. A DC coefficient that appears in no equation (a phase that
-    # enters only through its derivatives, so a gauge) has its column removed. Rows belong to
-    # equations and columns to states, and the equations are not in state order, so the two are
-    # found separately: pairing them by position dropped the junction's DC balance in the JPA
-    # and left its DC phase free. The row test is numeric because derivative terms in a DC row
-    # cancel only once the samples are summed: the row's gradient in the coefficients at a
-    # generic point is compared with that of the next row of its block.
     block_rows = 2 * N_terms - 1
     dc_rows = [(k - 1) * block_rows + 1 for k in 1:M]
     gradients = Symbolics.jacobian(projected[vcat(dc_rows, dc_rows .+ 1)], vars)
     point = Dict(v => 0.37 + 0.53 * i for (i, v) in enumerate(Symbolics.get_variables(sum(gradients))))
     gradient_size = norm.(eachrow(Float64.(Symbolics.value.(substitute(gradients, point)))))
-    drop_rows = [dc_rows[k] for k in 1:M if gradient_size[k] <= 1e-9 * gradient_size[M + k]]
+    identity_rows = [dc_rows[k] for k in 1:M if gradient_size[k] <= 1e-9 * gradient_size[M + k]]
     in_equations = Symbolics.get_variables(sum(projected))
-    drop_cols = [dc_rows[k] for k in 1:M if !var_is_in(in_equations, Symbolics.unwrap(basis_map[states[k]].dc_coeff))]
-    length(drop_rows) == length(drop_cols) ||
-        @warn "harmonic balance: $(length(drop_rows)) DC rows are identities but $(length(drop_cols)) DC coefficients are gauges, so the system is not square"
-    keep_rows = setdiff(eachindex(projected), drop_rows)
-    @named sys = NonlinearSystem([expr ~ 0 for expr in projected[keep_rows]])
+    gauge_coeffs = [vars[row] for row in dc_rows if !var_is_in(in_equations, Symbolics.unwrap(vars[row]))]
+    length(identity_rows) == length(gauge_coeffs) ||
+        @warn "harmonic balance: $(length(identity_rows)) DC rows hold identically but $(length(gauge_coeffs)) DC coefficients are free, so the system is not square"
+    spare_rows = identity_rows[min(length(identity_rows), length(gauge_coeffs))+1:end]
+    for (row, coeff) in zip(identity_rows, gauge_coeffs)
+        projected[row] = coeff
+    end
+    deleteat!(projected, spare_rows)
+    @named sys = NonlinearSystem([expr ~ 0 for expr in projected])
     if jac
         rotated_system = single_tone ? rotate_to_harmonic_frame(M, N, Nt, d_residuals) :
                          torus       ? rotate_to_harmonic_frame(M, indices_ac, Nt1, Nt2, d_residuals) :
                                        rotate_to_harmonic_frame(M, n_ints, Nt, d_residuals)
-        rotated_system = rotated_system[keep_rows]
+        for (row, coeff) in zip(identity_rows, gauge_coeffs)
+            rotated_system[row] = coeff
+        end
+        deleteat!(rotated_system, spare_rows)
         J0, J1, J2 = build_jacobians(rotated_system, vars, dvars, d2vars)
-        keep_cols = trues(length(vars))
-        keep_cols[drop_cols] .= false
-        J0, J1, J2 = J0[:, keep_cols], J1[:, keep_cols], J2[:, keep_cols]
-        return sys, X, basis_map, (J0, J1, J2), keep_rows
+        return sys, X, basis_map, (J0, J1, J2)
     else
-        return sys, X, basis_map, nothing, keep_rows
+        return sys, X, basis_map, nothing
     end
 end

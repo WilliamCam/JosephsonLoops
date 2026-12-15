@@ -1,5 +1,5 @@
 
-#transient simulation of whole system
+
 """
     tsolve(model, u0, param_pairs, tspan; DAE=false, solver_opts=Rodas5(), guesses=nothing)
 
@@ -46,7 +46,7 @@ function tsolve(model, u0, param_pairs, tspan; DAE=false, solver_opts = Rodas5()
     else
         sol = @time DifferentialEquations.solve(prob, solver_opts)
     end
-    return sol                                                  #Return the solved ODEProblem
+    return sol
 end
 
 """
@@ -86,13 +86,6 @@ function late_phase_rate(t, φ)
     return sum(xc .* yc) / sum(abs2, xc)
 end
 
-#Plot a current or voltage of a component (resistor or capacitor)
-# The scattering matrix helper lives in src/harmonic balance/utils.jl as
-# get_HB_scattering_matrix. The copy that used to sit here read component fields
-# (Rsrc.R, dθ) that no component in this package defines, so it threw on every model
-# build_circuit produces.
-
-#solve for the frequency response of some load component when subject to an AC source, by performing an ensemble of transient simulations
 function ensemble_fsolve(
         model::ODESystem, u0, tspan, fspan, param_pairs, source,  load; 
         NPts = 1000, Ntraj = 100, alg = Rodas5(), units = "volts", kwargs...
@@ -214,12 +207,4 @@ function transfer_parameters(parameters::AbstractDict, model)
     end
     return ported
 end
-
-
-
-
-
-
-
-    
 

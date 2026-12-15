@@ -4,12 +4,9 @@ struct FourierBasis
     cos_coeffs::Symbolics.Arr{Num, 1}
     sin_coeffs::Symbolics.Arr{Num, 1}
 
-    # Symbolic first derivative variable e.g (d/dt A₁) needed for linearised jacobian J₁
     d_cos_coeffs::Symbolics.Arr{Num, 1}
     d_sin_coeffs::Symbolics.Arr{Num, 1}
 
-    # Symbolic second derivative variables (d²/dt² A₁) needed for the δ²·J₂ term that
-    # makes the linearised response exact in detuning (previously first-order only)
     d2_dc_coeff::Num
     d2_cos_coeffs::Symbolics.Arr{Num, 1}
     d2_sin_coeffs::Symbolics.Arr{Num, 1}
@@ -21,19 +18,18 @@ end
 struct HarmonicSystem
     system::ModelingToolkit.AbstractSystem
     time_domain_system::ModelingToolkit.System
-    ω::Tuple{Num,Num} # (ω1, ω2) in multi-tone systems
+    ω::Tuple{Num,Num}
     N::Int
     harmonic_ansatz::Vector{Num}
     variable_map::Dict{Num, FourierBasis}
     jacobian::Union{Tuple{Matrix{Num}, Matrix{Num}}, Tuple{Matrix{Num}, Matrix{Num}, Matrix{Num}}, Nothing}
     autonomous_frequency::Union{Num,Nothing}
-    kept_rows::Vector{Int}   # rows of the projected residual that made it into `system`, the DC identities removed
 end
 
 struct HarmonicResult
     dependent_parameters::Union{Num,Vector{Num}}
     solution::AbstractArray
-    #TODO: add retcodes
+
 end
 
 struct HarmonicProblem
@@ -120,7 +116,6 @@ function Base.show(io::IO, problem::HarmonicProblem)
         ", result_size=", size(problem.result.solution), ")")
 end
 
-# gauge-free DC coefficients can make the Newton jacobian singular; fall back to LM, as in the linearised solve
 function solve_working_point(prob; kwargs...)
     try
         ModelingToolkit.solve(prob; kwargs...)
@@ -154,7 +149,6 @@ function solve!(harmonic_problem::HarmonicProblem; continuation::Bool = true, kw
     sweep_space = harmonic_problem.parameter_sweep
     continuation_axis = 1
 
-    # the sweep starts from U₀ and, with continuation, from each converged point after that
     working_prob = remake(nonlinear_prob; u0 = copy(harmonic_problem.U₀))
 
     if isnothing(sweep_space)
@@ -175,7 +169,7 @@ function solve!(harmonic_problem::HarmonicProblem; continuation::Bool = true, kw
             end
   
             update_parameters!(working_prob, current_params)
-            #TODO: This should be made into a parallel Ensemble sweep using DiffEq.jl
+
             sol = solve_working_point(working_prob; kwargs...)
             for var_idx in axes(result, 1)
                 full_idx = CartesianIndex(var_idx, cart_index.I...)
@@ -231,7 +225,7 @@ function HarmonicProblem(harmonic_system::HarmonicSystem, parameters::Dict;
     _Nvars = length(system_unknowns)
     results_size = [_Nvars]
     dep_params = Num[]
-    #Preallocate results object
+
     if !isnothing(parameter_sweep)
         for sweep in parameter_sweep
             sweep_param, vals = sweep
@@ -242,12 +236,10 @@ function HarmonicProblem(harmonic_system::HarmonicSystem, parameters::Dict;
     result_arr = Array{ComplexF64}(undef,results_size...) 
     output = HarmonicResult(dep_params, result_arr)
 
-    #Determine inital condition state vector
     if isnothing(U₀)  
         U₀ = fill(0.0, length(unknowns(system)))
     end
 
-    #Initialise NonlinearProblem
     system_parameters = merge(Dict(system_unknowns .=> U₀), parameters)
     nonlinear_prob = NonlinearProblem(system, system_parameters)
 
@@ -315,8 +307,7 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
         intermod_order::Int=0, tones::Union{Nothing,Tuple{<:Real,<:Real}}=nothing,
         commensurate_tol::Real=1e-6, max_denominator::Int=1000, oversample::Int=2,
         autonomous::Bool=false, drifting_states::Dict{Num,Int}=Dict{Num,Int}())
-    # `typeof(ω) !== Tuple` was always true (Tuple{Num,Num} !== the UnionAll Tuple),
-    # double-wrapping real two-tone inputs.
+
     if !(ω isa Tuple)
         ω = (ω, Num(0))
     end
@@ -325,12 +316,6 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     autonomous && !isequal(ω[2], Num(0)) &&
         throw(ArgumentError("autonomous harmonic balance currently supports one tone"))
 
-    # Two-tone grid selection, all in the backend (no integers in the API):
-    #  * `tones` given (the pump frequencies as plain numbers, any consistent units —
-    #    only the ratio is used) and the ratio is within commensurate_tol of a small
-    #    rational: 1D commensurate grid (ω1 = p·ω0, ω2 = q·ω0), tone 2 snapped.
-    #  * otherwise (no tones, or a nearly incommensurate ratio): a two dimensional phase
-    #    grid, so both tones stay fully symbolic, any ratio is solvable and nothing is snapped.
     commensurate = nothing
     if !isequal(ω[2], Num(0))
         if tones === nothing
@@ -348,19 +333,17 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
         end
     end
 
-    #use of jacobian in linearisation requires all system variable to be present in final model
     determine_jacobian && (tearing = false)
 
     tvar = Num(ModelingToolkit.get_iv(sys))
     eqs, states, _, _ = get_full_equations(sys)
 
-    nonlinear_sys, X, variable_map, jac, kept_rows = harmonic_equation(eqs, Num.(states), tvar, ω, N;
+    nonlinear_sys, X, variable_map, jac = harmonic_equation(eqs, Num.(states), tvar, ω, N;
         jac=determine_jacobian, intermod_order=intermod_order, commensurate=commensurate,
         oversample=oversample, drifting_states=drifting_states)
     
     sys_eqs, sys_vars = equations(nonlinear_sys), unknowns(nonlinear_sys)
     
-    #TODO: Remove the correct equation
     if length(sys_eqs) > length(sys_vars)
         n_drop = length(sys_eqs) - length(sys_vars)
         @warn "Harmonic system is overdetermined: $(length(sys_eqs)) equations for $(length(sys_vars)) variables. " *
@@ -383,5 +366,5 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     @named nonlinear_sys = NonlinearSystem(built_equations, sys_vars, parameters(sys))
     complete_sys = tearing ? mtkcompile(nonlinear_sys) : complete(nonlinear_sys)
 
-    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency, kept_rows)
+    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency)
 end
