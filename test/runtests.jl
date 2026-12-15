@@ -67,4 +67,16 @@ using Test
     @test amplitude(model.R1.φ) ≈ ps[model.R1.r]*drive/ω0 rtol = 0.02
     @test amplitude(model.C1.φ) ≈ drive/(ps[model.C1.βc]*ω0^2) rtol = 0.02
     @test amplitude(model.J1.φ) ≈ abs(harmonic_phase) rtol = 0.02
+
+    # Regression: rebuilding the harmonic system with a larger basis in the same session
+    # must not reuse the earlier coefficient arrays. Reused arrays left stale shape
+    # metadata in MTK's hidden Initial(...) parameters, so NonlinearProblem construction
+    # failed with a DimensionMismatch.
+    small = HarmonicSystem(model, model.I1.ω, 1, determine_jacobian = true)
+    large = HarmonicSystem(model, model.I1.ω, 2, determine_jacobian = true)
+    for harmonic_system in (small, large)
+        system = harmonic_system.system
+        initial = Dict(unknowns(system) .=> fill(0.0, length(unknowns(system))))
+        @test NonlinearProblem(system, merge(initial, ps)) isa NonlinearProblem
+    end
 end

@@ -265,6 +265,11 @@ function full_indices(Np::Int, Ni::Int; single_tone::Bool=false)
     return indices
 end
 
+# Reusing the same array names across builds lets Symbolics keep stale shape metadata on
+# individual slices. MTK then builds an Initial(...) parameter whose index range and array
+# shape disagree, which fails when a later NonlinearProblem is constructed.
+const _fourier_basis_counter = Threads.Atomic{Int}(0)
+
 function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0, single_tone = false)
     K = length(states)
     @assert Np >= 1 "Need at least one pump harmonic"
@@ -272,24 +277,28 @@ function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0,
     intermod_order > Np ? indices = diamond_truncation_indices(intermod_order) : indices = full_indices(Np, intermod_order, single_tone = single_tone)
     #TODO: add optinal argument to remove DC term
     N_terms = length(indices) - 1
-    dc_terms = @variables DC[1:K]
-    d_dc_terms = @variables d_DC[1:K]
-    d2_dc_terms = @variables d2_DC[1:K]
+    basis_id = Threads.atomic_add!(_fourier_basis_counter, 1) + 1
+    dc_label = Symbol(:DC, :_, basis_id)
+    d_dc_label = Symbol(:d_DC, :_, basis_id)
+    d2_dc_label = Symbol(:d2_DC, :_, basis_id)
+    dc_terms = (@variables $dc_label[1:K])[1]
+    d_dc_terms = (@variables $d_dc_label[1:K])[1]
+    d2_dc_terms = (@variables $d2_dc_label[1:K])[1]
     #TODO: bigger system size
     fourier_basis_map = Dict{Num, FourierBasis}()
     for k in 1:K
-        cur_DC_term = DC[k]
-        cos_labels, sin_labels = Symbol(:A, k), Symbol(:B, k)
+        cur_DC_term = dc_terms[k]
+        cos_labels, sin_labels = Symbol(:A, k, :_, basis_id), Symbol(:B, k, :_, basis_id)
         cos_sym_arr = (@variables $cos_labels[1:N_terms])[1]
         sin_sym_arr = (@variables $sin_labels[1:N_terms])[1]
 
-        cur_d_DC_term = d_DC[k]
-        d_cos_labels, d_sin_labels = Symbol(:dA, k), Symbol(:dB, k)
+        cur_d_DC_term = d_dc_terms[k]
+        d_cos_labels, d_sin_labels = Symbol(:dA, k, :_, basis_id), Symbol(:dB, k, :_, basis_id)
         d_cos_sym_arr = (@variables $d_cos_labels[1:N_terms])[1]
         d_sin_sym_arr = (@variables $d_sin_labels[1:N_terms])[1]
 
-        cur_d2_DC_term = d2_DC[k]
-        d2_cos_labels, d2_sin_labels = Symbol(:d2A, k), Symbol(:d2B, k)
+        cur_d2_DC_term = d2_dc_terms[k]
+        d2_cos_labels, d2_sin_labels = Symbol(:d2A, k, :_, basis_id), Symbol(:d2B, k, :_, basis_id)
         d2_cos_sym_arr = (@variables $d2_cos_labels[1:N_terms])[1]
         d2_sin_sym_arr = (@variables $d2_sin_labels[1:N_terms])[1]
 
