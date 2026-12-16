@@ -18,6 +18,16 @@ struct FourierBasis
     coeff_map::Dict{Tuple{Tuple{Int,Int},Symbol}, Num}
 end
 
+# The DC gauge freedom of a projected harmonic system. `states` are the state indices whose
+# constant (DC) coefficient is undetermined because the state enters the equations only
+# differentiated. `equations` are the equation indices whose DC balance is removed with them;
+# they come from each state's governing equation and need not follow state order. Downstream
+# code needs both to skip the same rows when reading a solution or building a probe drive.
+struct DCGauge
+    states::Vector{Int}
+    equations::Vector{Int}
+end
+
 struct HarmonicSystem
     system::ModelingToolkit.AbstractSystem
     time_domain_system::ModelingToolkit.System
@@ -27,6 +37,7 @@ struct HarmonicSystem
     variable_map::Dict{Num, FourierBasis}
     jacobian::Union{Tuple{Matrix{Num}, Matrix{Num}}, Tuple{Matrix{Num}, Matrix{Num}, Matrix{Num}}, Nothing}
     autonomous_frequency::Union{Num,Nothing}
+    dc_gauge::DCGauge
 end
 
 struct HarmonicResult
@@ -52,6 +63,7 @@ function _show_harmonic_system(io::IO, sys::HarmonicSystem)
     print(io, "  equations: ", length(equations(sys.system)), "\n")
     jacobian_order = isnothing(sys.jacobian) ? "not computed" : "Yes"
     print(io, "  jacobians: ", jacobian_order, "\n")
+    print(io, "  gauge-free DC states: ", isempty(sys.dc_gauge.states) ? "none" : sys.dc_gauge.states, "\n")
     print(io, "  autonomous frequency: ", isnothing(sys.autonomous_frequency) ? "no" : "yes", "\n")
 end
 
@@ -119,7 +131,8 @@ function Base.show(io::IO, problem::HarmonicProblem)
         ", result_size=", size(problem.result.solution), ")")
 end
 
-# gauge-free DC coefficients can make the Newton jacobian singular; fall back to LM, as in the linearised solve
+# The DC gauge is removed when the system is built, so the Newton jacobian should be
+# nonsingular. Keep Levenberg-Marquardt as a safety net for badly conditioned points.
 function solve_working_point(prob; kwargs...)
     try
         ModelingToolkit.solve(prob; kwargs...)
@@ -358,14 +371,36 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
         oversample=oversample, drifting_states=drifting_states)
     
     sys_eqs, sys_vars = equations(nonlinear_sys), unknowns(nonlinear_sys)
-    
-    #TODO: Remove the correct equation
-    if length(sys_eqs) > length(sys_vars)
-        n_drop = length(sys_eqs) - length(sys_vars)
-        @warn "Harmonic system is overdetermined: $(length(sys_eqs)) equations for $(length(sys_vars)) variables. " *
-              "Dropping the last equation(s). Caution: This behavior depends on variable order."
-        sys_eqs = sys_eqs[2:end]
+
+    # `harmonic_equation` drops the DC coefficient of every state that enters only through
+    # derivatives, and the DC balance of the equation governing that state. Record both here
+    # so solution readout and the probe drive skip the same rows. The test runs against the
+    # projected unknowns before any tearing, which could eliminate further variables.
+    harmonic_states = Num.(states)
+    gauge_states = Int[]
+    gauge_equations = Int[]
+    for (k, state) in enumerate(harmonic_states)
+        dc_coeff = Symbolics.unwrap(variable_map[state].dc_coeff)
+        any(var -> isequal(var, dc_coeff), sys_vars) && continue
+        push!(gauge_states, k)
+        governing = governing_equation(eqs, state, tvar)
+        if isnothing(governing)
+            error("harmonic balance: $state has an undetermined DC coefficient but does not " *
+                  "appear in any governing equation; this circuit is degenerate and not supported.")
+        end
+        push!(gauge_equations, governing)
     end
+    dc_gauge = DCGauge(gauge_states, gauge_equations)
+
+    # `harmonic_equation` removes one redundant DC balance for every gauge-free DC
+    # coefficient (a state that only appears differentiated), so the projected system is
+    # square. A mismatch means a degeneracy the projection does not know how to reduce; fail
+    # loudly rather than dropping an arbitrary equation, which can remove a real balance and
+    # leave an identically zero row behind.
+    length(sys_eqs) == length(sys_vars) ||
+        error("harmonic balance produced $(length(sys_eqs)) equations for $(length(sys_vars)) unknowns. " *
+              "The projected system should be square after removing the DC gauge freedom; " *
+              "this circuit has a degeneracy that is not supported.")
 
     autonomous_frequency = nothing
     if autonomous
@@ -382,5 +417,6 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     @named nonlinear_sys = NonlinearSystem(built_equations, sys_vars, parameters(sys))
     complete_sys = tearing ? mtkcompile(nonlinear_sys) : complete(nonlinear_sys)
 
-    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency)
+    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency,
+                          dc_gauge)
 end

@@ -524,9 +524,11 @@ a loop around the sweep rather than a sweep axis of their own.
 `solve!` does not forward keyword arguments to the nonlinear solver, so the algorithm cannot
 be chosen through `HarmonicProblem` or `LinearisedProblem`.
 
-`HarmonicSystem` warns that the harmonic system is overdetermined by one equation and drops
-the last one. The redundancy is real, because the DC coefficients carry a gauge freedom, but
-which equation is dropped depends on the variable order.
+A state that enters the equations only through time derivatives has an undetermined DC
+offset: adding a constant to it leaves every equation unchanged. `HarmonicSystem` treats that
+offset as a gauge, removes its DC coefficient, and removes the DC balance of the equation that
+governs the state, because that balance is the one the gauge makes redundant. The projection
+therefore stays square and nonsingular without dropping an arbitrary equation.
 
 `get_HB_scattering_matrix` is correct for a one port network. Its loop over ports is written
 `for k in N_ports`, which iterates once over the integer rather than over the ports, so the

@@ -88,6 +88,14 @@ function expression_for_var(h_sys::HarmonicSystem, var::Num, order::Union{Int,Tu
     else
         expr = reconstruct_from_observed(h_sys, var)
     end
+    # A gauge-free state's DC coefficient is not an unknown: the gauge fixes it to zero.
+    # Substitute it away so the state itself and any observed variable built from it can
+    # still be read.
+    gauge_zero = Dict{Num,Num}()
+    for k in h_sys.dc_gauge.states
+        gauge_zero[h_sys.variable_map[states[k]].dc_coeff] = Num(0)
+    end
+    isempty(gauge_zero) || (expr = substitute(expr, gauge_zero))
     if order !== nothing
         pump_index, signal_index = order
         ωp, ωs = h_sys.ω
@@ -104,10 +112,25 @@ function expression_for_var(h_sys::HarmonicSystem, var::Num, order::Union{Int,Tu
         end
         I = Symbolics.coeff(expr, cos((pump_index * ωp + signal_index * ωs)*t))
         Q = Symbolics.coeff(expr, sin((pump_index * ωp + signal_index * ωs)*t))
-        return Num.(I + 1im*Q)
+        return quadrature_phasor(I, Q)
     else
         return Num.(expr)
     end
+end
+
+# Combine in-phase and quadrature coefficients into a phasor. `Symbolics.coeff` normally
+# returns a symbolic coefficient, and `I + im*Q` is then a single complex valued `Num`, which
+# `substitute` promotes to a `Complex{Num}` when it is used in an expression. A purely
+# numeric coefficient (a DC or constant term) cannot be wrapped that way because
+# `Num(::Complex)` is ambiguous, so build it from its parts instead.
+function quadrature_phasor(I, Q)
+    z = I + 1im*Q
+    z isa Complex || return Num(z)
+    r, s = real(z), imag(z)
+    if r isa Num || s isa Num || r isa SymbolicUtils.BasicSymbolic || s isa SymbolicUtils.BasicSymbolic
+        return Num(Symbolics.unwrap(r) + 1im*Symbolics.unwrap(s))
+    end
+    return complex(Num(r), Num(s))
 end
 
 # the symbols the harmonic ansatz is written in, i.e. the unknowns of the harmonic balance problem
@@ -126,6 +149,7 @@ end
 function nonlinear_in_coefficients(expr, coefficients)
     ex = Symbolics.unwrap(expr)
     involves(e) = any(v -> any(c -> isequal(c, Symbolics.unwrap(v)), coefficients), Symbolics.get_variables(e))
+    any(c -> isequal(c, ex), coefficients) && return false   # a coefficient on its own (an array element is a call)
     Symbolics.iscall(ex) || return false
     op, args = Symbolics.operation(ex), Symbolics.arguments(ex)
     if op === (+) || op === (-)
@@ -148,7 +172,7 @@ function project_on_harmonic(expr, k::Int, ω::Num, N::Int)
     samples = [Symbolics.substitute(expr, Dict(t => θn / ω)) for θn in θ]
     I = Symbolics.unwrap(sum(samples .* cos.(k .* θ)) * (k == 0 ? 1 : 2) / Nt)
     Q = Symbolics.unwrap(sum(samples .* sin.(k .* θ)) * 2 / Nt)
-    return Num.(I + 1im*Q)          # same form as the coefficient path above
+    return quadrature_phasor(I, Q)          # same form as the coefficient path above
 end
 
 

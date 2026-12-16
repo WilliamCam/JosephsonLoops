@@ -109,6 +109,23 @@ function get_full_equations(model::ModelingToolkit.System)
     return eqs, states, diffvars, diff2vars
 end
 
+# The equation that governs `state` is the one in which it appears with its highest time
+# derivative: second derivative for a flux or phase state, first for an inductor current,
+# or bare for an algebraic state. A state that appears only through derivatives has an
+# undetermined DC offset (a gauge), and the DC balance of this equation is the one that the
+# gauge makes redundant. See `harmonic_equation` in colocation.jl.
+function governing_equation(eqs::Vector{Equation}, state::Num, tvar::Num)
+    D = Differential(tvar)
+    marker = Symbolics.variable(Symbol(gensym(:gauge_marker)))
+    for target in (D(D(state)), D(state), state)
+        for (i, eq) in enumerate(eqs)
+            substituted = substitute(eq.lhs - eq.rhs, Dict(target => marker))
+            var_is_in(Symbolics.get_variables(substituted), Symbolics.unwrap(marker)) && return i
+        end
+    end
+    return nothing
+end
+
 function is_term(set, target_term)
     if typeof(set) == Equation
         vars = get_variables(set)
