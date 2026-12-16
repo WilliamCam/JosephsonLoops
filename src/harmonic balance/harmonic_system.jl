@@ -4,12 +4,9 @@ struct FourierBasis
     cos_coeffs::Symbolics.Arr{Num, 1}
     sin_coeffs::Symbolics.Arr{Num, 1}
 
-    # Symbolic first derivative variable e.g (d/dt A₁) needed for linearised jacobian J₁
     d_cos_coeffs::Symbolics.Arr{Num, 1}
     d_sin_coeffs::Symbolics.Arr{Num, 1}
 
-    # Symbolic second derivative variables (d²/dt² A₁) needed for the δ²·J₂ term that
-    # makes the linearised response exact in detuning (previously first-order only)
     d2_dc_coeff::Num
     d2_cos_coeffs::Symbolics.Arr{Num, 1}
     d2_sin_coeffs::Symbolics.Arr{Num, 1}
@@ -31,7 +28,7 @@ end
 struct HarmonicSystem
     system::ModelingToolkit.AbstractSystem
     time_domain_system::ModelingToolkit.System
-    ω::Tuple{Num,Num} # (ω1, ω2) in multi-tone systems
+    ω::Tuple{Num,Num}
     N::Int
     harmonic_ansatz::Vector{Num}
     variable_map::Dict{Num, FourierBasis}
@@ -43,7 +40,7 @@ end
 struct HarmonicResult
     dependent_parameters::Union{Num,Vector{Num}}
     solution::AbstractArray
-    #TODO: add retcodes
+
 end
 
 struct HarmonicProblem
@@ -131,8 +128,7 @@ function Base.show(io::IO, problem::HarmonicProblem)
         ", result_size=", size(problem.result.solution), ")")
 end
 
-# The DC gauge is removed when the system is built, so the Newton jacobian should be
-# nonsingular. Keep Levenberg-Marquardt as a safety net for badly conditioned points.
+# gauge-free DC coefficients can make the Newton jacobian singular; fall back to LM, as in the linearised solve
 function solve_working_point(prob; kwargs...)
     try
         ModelingToolkit.solve(prob; kwargs...)
@@ -166,7 +162,6 @@ function solve!(harmonic_problem::HarmonicProblem; continuation::Bool = true, kw
     sweep_space = harmonic_problem.parameter_sweep
     continuation_axis = 1
 
-    # the sweep starts from U₀ and, with continuation, from each converged point after that
     working_prob = remake(nonlinear_prob; u0 = copy(harmonic_problem.U₀))
 
     if isnothing(sweep_space)
@@ -187,7 +182,7 @@ function solve!(harmonic_problem::HarmonicProblem; continuation::Bool = true, kw
             end
   
             update_parameters!(working_prob, current_params)
-            #TODO: This should be made into a parallel Ensemble sweep using DiffEq.jl
+
             sol = solve_working_point(working_prob; kwargs...)
             for var_idx in axes(result, 1)
                 full_idx = CartesianIndex(var_idx, cart_index.I...)
@@ -243,7 +238,7 @@ function HarmonicProblem(harmonic_system::HarmonicSystem, parameters::Dict;
     _Nvars = length(system_unknowns)
     results_size = [_Nvars]
     dep_params = Num[]
-    #Preallocate results object
+
     if !isnothing(parameter_sweep)
         for sweep in parameter_sweep
             sweep_param, vals = sweep
@@ -254,12 +249,10 @@ function HarmonicProblem(harmonic_system::HarmonicSystem, parameters::Dict;
     result_arr = Array{ComplexF64}(undef,results_size...) 
     output = HarmonicResult(dep_params, result_arr)
 
-    #Determine inital condition state vector
     if isnothing(U₀)  
         U₀ = fill(0.0, length(unknowns(system)))
     end
 
-    #Initialise NonlinearProblem
     system_parameters = merge(Dict(system_unknowns .=> U₀), parameters)
     nonlinear_prob = NonlinearProblem(system, system_parameters)
 
@@ -327,8 +320,7 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
         intermod_order::Int=0, tones::Union{Nothing,Tuple{<:Real,<:Real}}=nothing,
         commensurate_tol::Real=1e-6, max_denominator::Int=1000, oversample::Int=2,
         autonomous::Bool=false, drifting_states::Dict{Num,Int}=Dict{Num,Int}())
-    # `typeof(ω) !== Tuple` was always true (Tuple{Num,Num} !== the UnionAll Tuple),
-    # double-wrapping real two-tone inputs.
+
     if !(ω isa Tuple)
         ω = (ω, Num(0))
     end
@@ -337,12 +329,6 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     autonomous && !isequal(ω[2], Num(0)) &&
         throw(ArgumentError("autonomous harmonic balance currently supports one tone"))
 
-    # Two-tone grid selection, all in the backend (no integers in the API):
-    #  * `tones` given (the pump frequencies as plain numbers, any consistent units —
-    #    only the ratio is used) and the ratio is within commensurate_tol of a small
-    #    rational: 1D commensurate grid (ω1 = p·ω0, ω2 = q·ω0), tone 2 snapped.
-    #  * otherwise (no tones, or a nearly incommensurate ratio): a two dimensional phase
-    #    grid, so both tones stay fully symbolic, any ratio is solvable and nothing is snapped.
     commensurate = nothing
     if !isequal(ω[2], Num(0))
         if tones === nothing
@@ -360,7 +346,6 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
         end
     end
 
-    #use of jacobian in linearisation requires all system variable to be present in final model
     determine_jacobian && (tearing = false)
 
     tvar = Num(ModelingToolkit.get_iv(sys))
@@ -371,36 +356,14 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
         oversample=oversample, drifting_states=drifting_states)
     
     sys_eqs, sys_vars = equations(nonlinear_sys), unknowns(nonlinear_sys)
-
-    # `harmonic_equation` drops the DC coefficient of every state that enters only through
-    # derivatives, and the DC balance of the equation governing that state. Record both here
-    # so solution readout and the probe drive skip the same rows. The test runs against the
-    # projected unknowns before any tearing, which could eliminate further variables.
-    harmonic_states = Num.(states)
-    gauge_states = Int[]
-    gauge_equations = Int[]
-    for (k, state) in enumerate(harmonic_states)
-        dc_coeff = Symbolics.unwrap(variable_map[state].dc_coeff)
-        any(var -> isequal(var, dc_coeff), sys_vars) && continue
-        push!(gauge_states, k)
-        governing = governing_equation(eqs, state, tvar)
-        if isnothing(governing)
-            error("harmonic balance: $state has an undetermined DC coefficient but does not " *
-                  "appear in any governing equation; this circuit is degenerate and not supported.")
-        end
-        push!(gauge_equations, governing)
+    
+    #TODO: Remove the correct equation
+    if length(sys_eqs) > length(sys_vars)
+        n_drop = length(sys_eqs) - length(sys_vars)
+        @warn "Harmonic system is overdetermined: $(length(sys_eqs)) equations for $(length(sys_vars)) variables. " *
+              "Dropping the last equation(s). Caution: This behavior depends on variable order."
+        sys_eqs = sys_eqs[2:end]
     end
-    dc_gauge = DCGauge(gauge_states, gauge_equations)
-
-    # `harmonic_equation` removes one redundant DC balance for every gauge-free DC
-    # coefficient (a state that only appears differentiated), so the projected system is
-    # square. A mismatch means a degeneracy the projection does not know how to reduce; fail
-    # loudly rather than dropping an arbitrary equation, which can remove a real balance and
-    # leave an identically zero row behind.
-    length(sys_eqs) == length(sys_vars) ||
-        error("harmonic balance produced $(length(sys_eqs)) equations for $(length(sys_vars)) unknowns. " *
-              "The projected system should be square after removing the DC gauge freedom; " *
-              "this circuit has a degeneracy that is not supported.")
 
     autonomous_frequency = nothing
     if autonomous

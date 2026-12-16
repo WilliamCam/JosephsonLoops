@@ -73,9 +73,14 @@ using Pkg
 Pkg.develop(path = "path/to/JosephsonLoops")
 ```
 
-Julia 1.12 or later is required. The package is built on ModelingToolkit, Symbolics,
-NonlinearSolve and DifferentialEquations, and the examples use Plots for figures. Building a
-harmonic system is a symbolic operation, so the first call in a session takes a while.
+Julia 1.12 or later is required. The package depends on eight packages and nothing else:
+ModelingToolkit, Symbolics and SymbolicUtils for the symbolic model, NonlinearSolve for
+the harmonic balance solve, DifferentialEquations for the time domain, and DataStructures,
+StaticArrays and LinearAlgebra. Plotting packages are deliberately kept
+out, so that installing the package stays light. The examples use Plots and
+BifurcationKit, and get them from their own environment in `src/examples` (see
+[Examples](#examples)). Building a harmonic system is a symbolic operation, so the first call
+in a session takes a while.
 
 The public API is exported: `process_netlist`, `build_circuit`, `tsolve`, `HarmonicSystem`,
 `HarmonicProblem`, `LinearisedProblem`, `solve!`, `get_solution`, `perturbation_response`,
@@ -220,7 +225,7 @@ straight into an initial value problem.
 
 ```julia
 tspan = (0.0, 1e-6) .* ωc
-tsol = tsolve(model, guesses, ps, tspan; guesses = guesses)
+tsol = tsolve(model, u0, ps, tspan; guesses = guesses)
 plot(tsol[model.C1.i] .* I₀)
 ```
 
@@ -228,6 +233,12 @@ plot(tsol[model.C1.i] .* I₀)
 `saveat` argument controls the output sampling, and `DAE = true` integrates the model as a
 DAE instead of an ODE. The solution is indexed by any variable of the model, as
 `tsol[model.C1.i]` above.
+
+`u0` is the initial condition list that `build_circuit` returns. Pass it, not the guesses, as the
+second argument. The guesses then seed the initialisation and the algebraic states are made
+consistent with the source at the start. Pinning every state at its guess instead over-determines
+the initialisation whenever a source is nonzero at the start, and the integration stops before
+its first step with the return code `InitialFailure`.
 
 Use it for start-up transients, pulsed drives and bistable circuits, where the answer depends
 on how the circuit got there, and to check a harmonic balance working point: integrate the
@@ -369,7 +380,14 @@ probe detuning for the chosen basis; nothing is expanded in the detuning.
 
 ## Examples
 
-The example scripts live in `src/examples`, and all of them run as written. Each one prints
+The example scripts live in `src/examples`, and all of them run as written from the
+examples environment, which adds Plots and BifurcationKit to the library:
+
+```
+julia --project=src/examples src/examples/JPA.jl
+```
+
+The first run instantiates that environment. Each one prints
 the numbers quoted here, and the amplifier example regenerates its own figure.
 
 | Example | What it demonstrates |

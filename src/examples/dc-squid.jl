@@ -1,33 +1,25 @@
-# DC SQUID: flux to voltage responsivity.
-#
-# Two junctions in a loop with a DC bias current, threaded by external flux, voltage read
-# across R2. The time domain solve gives the quasistatic responsivity dV/dΦ. The SQUID then
-# runs at its own Josephson frequency, so the working point comes from autonomous harmonic
-# balance, which solves for that frequency, and the flux response around it comes from the
-# linearisation, read at the upper sideband from the carrier out to 1 GHz offset.
+
+
 using JosephsonLoops, ModelingToolkit, Plots
 @parameters ωHB
 
-# One loop inductance, two junctions, DC bias, external flux, and voltage readout.
 loops = [["Lt", "J1", "J2"], ["J2", "Idc"], ["Idc", "R2"]]
 squid, _, guesses = build_circuit(process_netlist(loops, ext_flux=[true, false, false]))
 
 Φ0 = JosephsonLoops.Φ₀
 Ic, Rj, Lsq = 6.3e-6, 6.0, 200e-12
 ωc = Rj * Ic / (Φ0 / 2π)
-βC = 1.0 # Assumed: the paper gives βC ≈ 1 as optimum guidance, not device Cj.
+βC = 1.0
 
 ps = Dict{Num,Float64}(
     squid.Idc.I => 1.8, squid.Idc.ω => 0.0,
-    squid.Lt.βL => 2π * Lsq * Ic / Φ0, # Model uses flux units Φ0/(2π); Lt is total Lsq.
+    squid.Lt.βL => 2π * Lsq * Ic / Φ0,
     squid.J1.βc => 2βC, squid.J2.βc => 2βC,
-    squid.J1.r => 1.0, squid.J2.r => 1.0, # Rj/Rj
-    squid.R2.r => 1.0, # Assumed readout load Rload = Rj; not specified in the paper.
-    squid.Φₑ1.Φₑ => π / 2, # Φ0/4 in model units.
+    squid.J1.r => 1.0, squid.J2.r => 1.0,
+    squid.R2.r => 1.0,
+    squid.Φₑ1.Φₑ => π / 2,
 )
 
-# Average voltage after transients for small static flux offsets estimates the
-# quasistatic responsivity without resolving the GHz carrier as a probe.
 δφ = 1e-3
 
 ps[squid.Φₑ1.Φₑ] => π / 2 - δφ
@@ -38,14 +30,10 @@ ps[squid.Φₑ1.Φₑ] => π / 2 + δφ
 sol = tsolve(squid, guesses, ps, (0.0, 10e-9) .* ωc; guesses)
 V₊ = mean_voltage(sol, squid.R2.r * squid.R2.i) * (Rj * Ic)
 
-
 model_μV_per_Φ0 = abs(V₊ - V₋) / (2δφ) * 2π * 1e6
 theory_μV_per_Φ0 = Rj / Lsq * Φ0 * 1e6
 βL_paper = Lsq * Ic / Φ0
 
-
-# Linearise about the running state and sweep upper sidebands from the carrier
-# through 1 GHz offset. This is flux-to-voltage responsivity in V/Φ₀, not power gain.
 tspan = (0.0, 10e-9) .* ωc
 tsol = tsolve(squid, guesses, ps, tspan; guesses)
 ω0_guess = (abs(late_phase_rate(tsol.t, tsol[squid.J1.φ])) +
@@ -71,7 +59,6 @@ JosephsonLoops.solve!(lin)
 V_per_Φ0 = 2π * Rj * Ic .* get_solution(lin, squid.R2.r * squid.R2.i, 1)
 @assert all(isfinite, real.(V_per_Φ0)) && all(isfinite, imag.(V_per_Φ0)) "Non-finite flux response"
 
-# ---- figure: flux response against offset from the carrier ---------------------------------
 p = plot(f_gain ./ 1e9, abs.(V_per_Φ0) .* 1e6, lw = 2, label = false,
          xlabel = "Offset from the carrier (GHz)", ylabel = "|dV/dΦ| (μV/Φ₀)",
          title = "DC SQUID flux response, bias 1.8 Ic at Φ₀/4")

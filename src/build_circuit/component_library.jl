@@ -1,12 +1,11 @@
-using ModelingToolkit, Symbolics, ModelingToolkitStandardLibrary.Blocks
+using ModelingToolkit, Symbolics
 
-const Φ₀ = 2.067833848e-15              #Flux quantum
+const Φ₀ = 2.067833848e-15
 
-@independent_variables t                #Time variable
-D = Differential(t)                     #First Differential operation
-D2 = Differential(t)^2                  #Second Differential operation
+@independent_variables t
+D = Differential(t)
+D2 = Differential(t)^2
 
-#TODO: stable and dev component tagging to pass to circuit_model.jl
 struct ComponentAPI
     accepted::Vector{Pair{String, Symbol}}
     dev::Vector{Pair{String, Symbol}}
@@ -36,9 +35,9 @@ end
         i(t)
     end
     @equations begin
-        i ~ in.iₘ - out.iₘ #Define branch current as difference between loop currents
-        0 ~ in.Φ + out.Φ #Flux flowing from left loop is equal to flux entering the right loop
-        φ ~ out.Φ  #define branch phase as flux flowing from input loop (just sets the parity)
+        i ~ in.iₘ - out.iₘ
+        0 ~ in.Φ + out.Φ
+        φ ~ out.Φ
     end
 end
 
@@ -56,7 +55,7 @@ end
     @equations begin
         out.Φ ~  βL*i
         i ~ in.iₘ - out.iₘ 
-        0 ~ in.Φ + out.Φ #Flux flowing from left loop is equal to flux entering the right loop
+        0 ~ in.Φ + out.Φ
     end
 end
 
@@ -71,10 +70,9 @@ end
     end
 
     @equations begin
-        # Mutual flux contributed to loop 1 by the current in loop 2
+
         in.Φ ~ βM * out.iₘ
 
-        # Mutual flux contributed to loop 2 by the current in loop 1
         out.Φ ~ βM * in.iₘ
     end
 end
@@ -89,14 +87,14 @@ end
     end
     @equations begin
         -in.Φ ~ Φₑ
-        0 ~ in.Φ + out.Φ #Flux flowing from left loop is equal to flux entering  
+        0 ~ in.Φ + out.Φ
     end
 end
 
 @mtkmodel Resistor begin
     @extend Branch()
     @parameters begin
-        r = 1.0 # Sets the default resistance
+        r = 1.0
     end
     @equations begin
         D(φ)~i*r  
@@ -121,7 +119,7 @@ end
         α = 1.0
     end
     @equations begin
-        #TODO: Multiple junctions 
+
         D2(φ) ~ (i - α*sin(φ) - D(φ)/(r))/(βc)  
     end
 end
@@ -142,8 +140,7 @@ end
     @parameters begin
         I = 1.0
         ω = 1.0, [tunable=true]
-        # optional second tone (two pumps through ONE port, like a nodal-port drive);
-        # I₂ = 0 keeps every single-tone circuit numerically identical
+
         I₂ = 0.0
         ω₂ = 1.0, [tunable=true]
     end

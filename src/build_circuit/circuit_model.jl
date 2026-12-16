@@ -1,4 +1,4 @@
-#Netlist struct
+
 """
     CircuitNetlist
 
@@ -13,8 +13,6 @@ struct CircuitNetlist
     components::Dict{String, Vector{Int}}
     branches::Vector{String}
 end
-
-
 
 function find_components(loops::Vector{Vector{String}})
     numLoops = size(loops)[1]                      
@@ -127,7 +125,7 @@ model = build_circuit(circuit)
     There is no way to silence it.
 """
 function build_circuit(circuit::CircuitNetlist; no_tearing = false)
-    #Load circuit from netlist
+
     loops = circuit.loops
     numLoops = size(loops)[1]
     component_loop_mapping = circuit.components
@@ -135,7 +133,6 @@ function build_circuit(circuit::CircuitNetlist; no_tearing = false)
     branches = circuit.branches
     ext_flux = circuit.ext_flux
 
-    #Use meta programming to construct MTK component objects parsing their given name.
     built_components = Dict()
     built_ports = Dict()                               
     for j in branches                                      
@@ -187,12 +184,11 @@ function build_circuit(circuit::CircuitNetlist; no_tearing = false)
         end
     end
     
-    
     already_in_loop = String[]
     eqs=Equation[]
     ground_loop_connectables = []
     for i in 1:length(loops)
-        #TODO: assert that ports are always grounded
+
         connectables = []
         for component_name in keys(component_loop_mapping)
             if i-1 in component_loop_mapping[component_name]
@@ -227,7 +223,6 @@ function build_circuit(circuit::CircuitNetlist; no_tearing = false)
         push!(eqs, connect(connectables...))
     end
 
-    
     for (comp, vals) in component_loop_mapping
         if length(vals) == 1
             comp_system = built_components[comp]
@@ -244,7 +239,7 @@ function build_circuit(circuit::CircuitNetlist; no_tearing = false)
     sys = [component[2] for component in built_components]
     @named _model = System(eqs, t)
     @named model = compose(_model,sys)
-    #TODO: Make calling Dict more readable i.e. c[2]
+
     print(built_components)
 
     new_model = mtkcompile(model)
@@ -253,8 +248,7 @@ function build_circuit(circuit::CircuitNetlist; no_tearing = false)
     u0 = Pair{Num,Float64}[]
     for state_var in unknowns(new_model)
         push!(guesses, state_var => 0.0)
-        #TODO: Addition of ports creates initialization errors
-        #push!(u0, D(state_var) => 0.0)
+
     end
     if no_tearing
         model_nns = toggle_namespacing(model, false)
@@ -263,15 +257,3 @@ function build_circuit(circuit::CircuitNetlist; no_tearing = false)
     return new_model, u0, guesses                             
 end
 
-
-
-
-
-# loops = [["I1", "C1"],
-# ["C1", "R2"]]
-# ext_flux = [false, false]
-
-# circuit = process_netlist(loops, ext_flux=ext_flux)
-
-# #cirucit model ODAE system and initial condition vector are created.
-# model = build_circuit(circuit)
