@@ -127,6 +127,23 @@ function get_full_equations(model::ModelingToolkit.System)
     return eqs, states, diffvars, diff2vars
 end
 
+# The equation that governs `state` is the one in which it appears with its highest time
+# derivative: second derivative for a flux or phase state, first for an inductor current,
+# or bare for an algebraic state. A state that appears only through derivatives has an
+# undetermined DC offset (a gauge), and the DC balance of this equation is the one that the
+# gauge makes redundant. See `harmonic_equation` in colocation.jl.
+function governing_equation(eqs::Vector{Equation}, state::Num, tvar::Num)
+    D = Differential(tvar)
+    marker = Symbolics.variable(Symbol(gensym(:gauge_marker)))
+    for target in (D(D(state)), D(state), state)
+        for (i, eq) in enumerate(eqs)
+            substituted = substitute(eq.lhs - eq.rhs, Dict(target => marker))
+            var_is_in(Symbolics.get_variables(substituted), Symbolics.unwrap(marker)) && return i
+        end
+    end
+    return nothing
+end
+
 function is_term(set, target_term)
     if typeof(set) == Equation
         vars = get_variables(set)
@@ -274,6 +291,11 @@ function full_indices(Np::Int, Ni::Int; single_tone::Bool=false)
     return indices
 end
 
+# Reusing the same array names across builds lets Symbolics keep stale shape metadata on
+# individual slices. MTK then builds an Initial(...) parameter whose index range and array
+# shape disagree, which fails when a later NonlinearProblem is constructed.
+const _fourier_basis_counter = Threads.Atomic{Int}(0)
+
 function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0, single_tone = false)
     K = length(states)
     @assert Np >= 1 "Need at least one pump harmonic"
@@ -284,21 +306,21 @@ function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0,
     dc_terms = @variables DC[1:K]
     d_dc_terms = @variables d_DC[1:K]
     d2_dc_terms = @variables d2_DC[1:K]
-
+    #TODO: bigger system size
     fourier_basis_map = Dict{Num, FourierBasis}()
     for k in 1:K
-        cur_DC_term = DC[k]
-        cos_labels, sin_labels = Symbol(:A, k), Symbol(:B, k)
+        cur_DC_term = dc_terms[k]
+        cos_labels, sin_labels = Symbol(:A, k, :_, basis_id), Symbol(:B, k, :_, basis_id)
         cos_sym_arr = (@variables $cos_labels[1:N_terms])[1]
         sin_sym_arr = (@variables $sin_labels[1:N_terms])[1]
 
-        cur_d_DC_term = d_DC[k]
-        d_cos_labels, d_sin_labels = Symbol(:dA, k), Symbol(:dB, k)
+        cur_d_DC_term = d_dc_terms[k]
+        d_cos_labels, d_sin_labels = Symbol(:dA, k, :_, basis_id), Symbol(:dB, k, :_, basis_id)
         d_cos_sym_arr = (@variables $d_cos_labels[1:N_terms])[1]
         d_sin_sym_arr = (@variables $d_sin_labels[1:N_terms])[1]
 
-        cur_d2_DC_term = d2_DC[k]
-        d2_cos_labels, d2_sin_labels = Symbol(:d2A, k), Symbol(:d2B, k)
+        cur_d2_DC_term = d2_dc_terms[k]
+        d2_cos_labels, d2_sin_labels = Symbol(:d2A, k, :_, basis_id), Symbol(:d2B, k, :_, basis_id)
         d2_cos_sym_arr = (@variables $d2_cos_labels[1:N_terms])[1]
         d2_sin_sym_arr = (@variables $d2_sin_labels[1:N_terms])[1]
 

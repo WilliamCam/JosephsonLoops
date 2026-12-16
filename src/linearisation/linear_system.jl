@@ -56,9 +56,9 @@ second, the series terminates at `δ^2`, so this response is exact in the detuni
 chosen basis rather than a first order approximation.
 
 Two fallbacks are built in. The working point solve is wrapped in a bare `catch` that retries
-with Levenberg-Marquardt on any exception. If the linearised matrix is singular, which happens
-when gauge free DC coefficients leave a zero column, it falls back to a minimum norm solution
-and warns once.
+with Levenberg-Marquardt on any exception. If the linearised matrix is singular, it falls back
+to a minimum norm solution and warns once. The DC gauge freedom is removed when the system is
+built, so neither fallback should be needed for an ordinary circuit.
 
 # Returns
 - the response array, also reachable as `linear_problem.result.solution`. Read it with
@@ -77,7 +77,8 @@ function solve!(linear_problem::LinearisedProblem; kwargs...)
 
     if isnothing(sweep_space)
         K = size(J₀,1)
-
+        #TODO: ????
+        # gauge-free DC coefficients can make the Newton jacobian singular; fall back to LM
         sol = try
             ModelingToolkit.solve(nonlinear_prob; kwargs...)
         catch
@@ -120,7 +121,7 @@ end
 function _linear_solve(mat::AbstractMatrix, U::AbstractVector, warn_once::Bool)
     F = LinearAlgebra.lu(mat; check = false)
     LinearAlgebra.issuccess(F) && return F \ U
-    warn_once && @warn "Linearised jacobian is singular (free coefficient / gauge freedom); using the minimum-norm solution."
+    warn_once && @warn "Linearised jacobian is singular; using the minimum-norm solution."
     return LinearAlgebra.pinv(mat) * U
 end
 
@@ -297,7 +298,7 @@ the time domain system.
 """
 function perturbation_response(h_sys::HarmonicSystem, source_param::Num, parameters::Dict; amplitude::Float64 = 1.0)
     t = Num(ModelingToolkit.get_iv(h_sys.time_domain_system))
-    eqs, states, _, _ = get_full_equations(h_sys.time_domain_system)
+    eqs, _, _, _ = get_full_equations(h_sys.time_domain_system)
     ω1, ω2 = h_sys.ω
     fourier_indicies = h_sys.variable_map[unknowns(h_sys.time_domain_system)[1]].fourier_indicies
     Nt = 2*length(fourier_indicies)-1
@@ -338,6 +339,17 @@ function perturbation_response(h_sys::HarmonicSystem, source_param::Num, paramet
             U[base + 2n - 2] -= amplitude * (Q + im * I)
         end
     end
-    return U
+    system_unknowns = unknowns(h_sys.system)
+    keep_rows = trues(length(U))
+    for (k, state) in enumerate(states)
+        dc_coeff = Symbolics.unwrap(h_sys.variable_map[state].dc_coeff)
+        if !any(var -> isequal(var, dc_coeff), system_unknowns)
+            keep_rows[(k - 1) * Nt + 1] = false
+        end
+    end
+    return U[keep_rows]
 end
 
+# NOTE: a second apply_harmonic_expression! used to sit here, dispatching on LinearProblem,
+# which is SciMLBase's linear system type and not this package's LinearisedProblem. It was
+# unreachable, and a duplicate of the HarmonicProblem method in src/harmonic balance/get_phasor.jl.

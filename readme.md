@@ -542,13 +542,11 @@ a loop around the sweep rather than a sweep axis of their own.
 `solve!` does not forward keyword arguments to the nonlinear solver, so the algorithm cannot
 be chosen through `HarmonicProblem` or `LinearisedProblem`.
 
-The DC coefficients of the harmonic system carry two degeneracies, which `HarmonicSystem`
-removes before solving. A phase that enters the circuit only through its derivatives has a
-DC coefficient that appears in no equation, and that coefficient is left out. An equation
-whose DC balance holds identically, such as that of a series capacitor whose current has no
-DC part, has that row left out. The two are found separately, by content, because the
-compiled equations are not in state order. If their counts differ the system is not square
-and a warning says so.
+A state that enters the equations only through time derivatives has an undetermined DC
+offset: adding a constant to it leaves every equation unchanged. `HarmonicSystem` treats that
+offset as a gauge, removes its DC coefficient, and removes the DC balance of the equation that
+governs the state, because that balance is the one the gauge makes redundant. The projection
+therefore stays square and nonsingular without dropping an arbitrary equation.
 
 `get_HB_scattering_matrix` is correct for a one port network. Its loop over ports is written
 `for k in N_ports`, which iterates once over the integer rather than over the ports, so the

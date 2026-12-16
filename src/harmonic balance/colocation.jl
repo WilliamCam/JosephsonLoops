@@ -207,23 +207,17 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
     projected = single_tone ? rotate_to_harmonic_frame(M, N, Nt, residuals) :
                 torus ? rotate_to_harmonic_frame(M, indices_ac, Nt1, Nt2, residuals) :
                         rotate_to_harmonic_frame(M, n_ints, Nt, residuals)
-
+    drop_rows = Int[]
     block_rows = 2 * N_terms - 1
-    dc_rows = [(k - 1) * block_rows + 1 for k in 1:M]
-    gradients = Symbolics.jacobian(projected[vcat(dc_rows, dc_rows .+ 1)], vars)
-    point = Dict(v => 0.37 + 0.53 * i for (i, v) in enumerate(Symbolics.get_variables(sum(gradients))))
-    gradient_size = norm.(eachrow(Float64.(Symbolics.value.(substitute(gradients, point)))))
-    identity_rows = [dc_rows[k] for k in 1:M if gradient_size[k] <= 1e-9 * gradient_size[M + k]]
-    in_equations = Symbolics.get_variables(sum(projected))
-    gauge_coeffs = [vars[row] for row in dc_rows if !var_is_in(in_equations, Symbolics.unwrap(vars[row]))]
-    length(identity_rows) == length(gauge_coeffs) ||
-        @warn "harmonic balance: $(length(identity_rows)) DC rows hold identically but $(length(gauge_coeffs)) DC coefficients are free, so the system is not square"
-    spare_rows = identity_rows[min(length(identity_rows), length(gauge_coeffs))+1:end]
-    for (row, coeff) in zip(identity_rows, gauge_coeffs)
-        projected[row] = coeff
+    projected_vars = reduce(vcat, (Symbolics.get_variables(expr) for expr in projected))
+    for k in 1:M
+        dc_coeff = Symbolics.unwrap(basis_map[states[k]].dc_coeff)
+        if !any(var -> isequal(var, dc_coeff), projected_vars)
+            push!(drop_rows, (k - 1) * block_rows + 1)
+        end
     end
-    deleteat!(projected, spare_rows)
-    @named sys = NonlinearSystem([expr ~ 0 for expr in projected])
+    keep_rows = setdiff(eachindex(projected), drop_rows)
+    @named sys = NonlinearSystem([expr ~ 0 for expr in projected[keep_rows]])
     if jac
         rotated_system = single_tone ? rotate_to_harmonic_frame(M, N, Nt, d_residuals) :
                          torus       ? rotate_to_harmonic_frame(M, indices_ac, Nt1, Nt2, d_residuals) :
@@ -233,6 +227,9 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
         end
         deleteat!(rotated_system, spare_rows)
         J0, J1, J2 = build_jacobians(rotated_system, vars, dvars, d2vars)
+        keep_cols = trues(length(vars))
+        keep_cols[drop_rows] .= false
+        J0, J1, J2 = J0[:, keep_cols], J1[:, keep_cols], J2[:, keep_cols]
         return sys, X, basis_map, (J0, J1, J2)
     else
         return sys, X, basis_map, nothing

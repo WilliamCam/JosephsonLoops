@@ -15,6 +15,16 @@ struct FourierBasis
     coeff_map::Dict{Tuple{Tuple{Int,Int},Symbol}, Num}
 end
 
+# The DC gauge freedom of a projected harmonic system. `states` are the state indices whose
+# constant (DC) coefficient is undetermined because the state enters the equations only
+# differentiated. `equations` are the equation indices whose DC balance is removed with them;
+# they come from each state's governing equation and need not follow state order. Downstream
+# code needs both to skip the same rows when reading a solution or building a probe drive.
+struct DCGauge
+    states::Vector{Int}
+    equations::Vector{Int}
+end
+
 struct HarmonicSystem
     system::ModelingToolkit.AbstractSystem
     time_domain_system::ModelingToolkit.System
@@ -24,6 +34,7 @@ struct HarmonicSystem
     variable_map::Dict{Num, FourierBasis}
     jacobian::Union{Tuple{Matrix{Num}, Matrix{Num}}, Tuple{Matrix{Num}, Matrix{Num}, Matrix{Num}}, Nothing}
     autonomous_frequency::Union{Num,Nothing}
+    dc_gauge::DCGauge
 end
 
 struct HarmonicResult
@@ -49,6 +60,7 @@ function _show_harmonic_system(io::IO, sys::HarmonicSystem)
     print(io, "  equations: ", length(equations(sys.system)), "\n")
     jacobian_order = isnothing(sys.jacobian) ? "not computed" : "Yes"
     print(io, "  jacobians: ", jacobian_order, "\n")
+    print(io, "  gauge-free DC states: ", isempty(sys.dc_gauge.states) ? "none" : sys.dc_gauge.states, "\n")
     print(io, "  autonomous frequency: ", isnothing(sys.autonomous_frequency) ? "no" : "yes", "\n")
 end
 
@@ -116,6 +128,7 @@ function Base.show(io::IO, problem::HarmonicProblem)
         ", result_size=", size(problem.result.solution), ")")
 end
 
+# gauge-free DC coefficients can make the Newton jacobian singular; fall back to LM, as in the linearised solve
 function solve_working_point(prob; kwargs...)
     try
         ModelingToolkit.solve(prob; kwargs...)
@@ -344,6 +357,7 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     
     sys_eqs, sys_vars = equations(nonlinear_sys), unknowns(nonlinear_sys)
     
+    #TODO: Remove the correct equation
     if length(sys_eqs) > length(sys_vars)
         n_drop = length(sys_eqs) - length(sys_vars)
         @warn "Harmonic system is overdetermined: $(length(sys_eqs)) equations for $(length(sys_vars)) variables. " *
@@ -366,5 +380,6 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
     @named nonlinear_sys = NonlinearSystem(built_equations, sys_vars, parameters(sys))
     complete_sys = tearing ? mtkcompile(nonlinear_sys) : complete(nonlinear_sys)
 
-    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency)
+    return HarmonicSystem(complete_sys, sys, ω, N, X, variable_map, jac, autonomous_frequency,
+                          dc_gauge)
 end
