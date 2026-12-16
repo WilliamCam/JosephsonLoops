@@ -207,14 +207,30 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
     projected = single_tone ? rotate_to_harmonic_frame(M, N, Nt, residuals) :
                 torus ? rotate_to_harmonic_frame(M, indices_ac, Nt1, Nt2, residuals) :
                         rotate_to_harmonic_frame(M, n_ints, Nt, residuals)
-    drop_rows = Int[]
+    # A state that appears only through its time derivatives has an undetermined DC
+    # (constant) offset: shifting it by a constant leaves every equation unchanged because
+    # the DC part of any derivative is zero. That offset is a gauge, not a physical unknown.
+    # Drop each such DC coefficient, and with it the DC balance of the equation that
+    # governs the state (the one holding its highest derivative). That balance is the one
+    # the gauge makes redundant. Dropping an equation by position instead can discard a
+    # real balance and keep an identically zero row, which leaves the Newton jacobian
+    # singular and relies on a minimum-norm fallback to pick a solution. The two sets are
+    # found independently: rows belong to equations, columns to states, and the two
+    # orderings need not agree.
     block_rows = 2 * N_terms - 1
     projected_vars = reduce(vcat, (Symbolics.get_variables(expr) for expr in projected))
+    drop_rows = Int[]
+    drop_cols = Int[]
     for k in 1:M
         dc_coeff = Symbolics.unwrap(basis_map[states[k]].dc_coeff)
-        if !any(var -> isequal(var, dc_coeff), projected_vars)
-            push!(drop_rows, (k - 1) * block_rows + 1)
+        any(var -> isequal(var, dc_coeff), projected_vars) && continue
+        push!(drop_cols, (k - 1) * block_rows + 1)
+        governing = governing_equation(eqs, states[k], tvar)
+        if isnothing(governing)
+            error("harmonic balance: $(states[k]) has an undetermined DC coefficient but does not " *
+                  "appear in any governing equation; this circuit is degenerate and not supported.")
         end
+        push!(drop_rows, (governing - 1) * block_rows + 1)
     end
     keep_rows = setdiff(eachindex(projected), drop_rows)
     @named sys = NonlinearSystem([expr ~ 0 for expr in projected[keep_rows]])
@@ -222,13 +238,9 @@ function harmonic_equation(eqs::Vector{Equation}, states::Vector{Num}, tvar::Num
         rotated_system = single_tone ? rotate_to_harmonic_frame(M, N, Nt, d_residuals) :
                          torus       ? rotate_to_harmonic_frame(M, indices_ac, Nt1, Nt2, d_residuals) :
                                        rotate_to_harmonic_frame(M, n_ints, Nt, d_residuals)
-        for (row, coeff) in zip(identity_rows, gauge_coeffs)
-            rotated_system[row] = coeff
-        end
-        deleteat!(rotated_system, spare_rows)
+        rotated_system = rotated_system[keep_rows]
         J0, J1, J2 = build_jacobians(rotated_system, vars, dvars, d2vars)
-        keep_cols = trues(length(vars))
-        keep_cols[drop_rows] .= false
+        keep_cols = setdiff(eachindex(vars), drop_cols)
         J0, J1, J2 = J0[:, keep_cols], J1[:, keep_cols], J2[:, keep_cols]
         return sys, X, basis_map, (J0, J1, J2)
     else

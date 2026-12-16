@@ -356,14 +356,36 @@ function HarmonicSystem(sys, ω::Union{Num,Tuple{Num,Num}}, N::Int; tearing::Boo
         oversample=oversample, drifting_states=drifting_states)
     
     sys_eqs, sys_vars = equations(nonlinear_sys), unknowns(nonlinear_sys)
-    
-    #TODO: Remove the correct equation
-    if length(sys_eqs) > length(sys_vars)
-        n_drop = length(sys_eqs) - length(sys_vars)
-        @warn "Harmonic system is overdetermined: $(length(sys_eqs)) equations for $(length(sys_vars)) variables. " *
-              "Dropping the last equation(s). Caution: This behavior depends on variable order."
-        sys_eqs = sys_eqs[2:end]
+
+    # `harmonic_equation` drops the DC coefficient of every state that enters only through
+    # derivatives, and the DC balance of the equation governing that state. Record both here
+    # so solution readout and the probe drive skip the same rows. The test runs against the
+    # projected unknowns before any tearing, which could eliminate further variables.
+    harmonic_states = Num.(states)
+    gauge_states = Int[]
+    gauge_equations = Int[]
+    for (k, state) in enumerate(harmonic_states)
+        dc_coeff = Symbolics.unwrap(variable_map[state].dc_coeff)
+        any(var -> isequal(var, dc_coeff), sys_vars) && continue
+        push!(gauge_states, k)
+        governing = governing_equation(eqs, state, tvar)
+        if isnothing(governing)
+            error("harmonic balance: $state has an undetermined DC coefficient but does not " *
+                  "appear in any governing equation; this circuit is degenerate and not supported.")
+        end
+        push!(gauge_equations, governing)
     end
+    dc_gauge = DCGauge(gauge_states, gauge_equations)
+
+    # `harmonic_equation` removes one redundant DC balance for every gauge-free DC
+    # coefficient (a state that only appears differentiated), so the projected system is
+    # square. A mismatch means a degeneracy the projection does not know how to reduce; fail
+    # loudly rather than dropping an arbitrary equation, which can remove a real balance and
+    # leave an identically zero row behind.
+    length(sys_eqs) == length(sys_vars) ||
+        error("harmonic balance produced $(length(sys_eqs)) equations for $(length(sys_vars)) unknowns. " *
+              "The projected system should be square after removing the DC gauge freedom; " *
+              "this circuit has a degeneracy that is not supported.")
 
     autonomous_frequency = nothing
     if autonomous

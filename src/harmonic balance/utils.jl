@@ -303,9 +303,13 @@ function construct_fourier_basis(Np::Int, states::Vector{Num}; intermod_order=0,
     intermod_order > Np ? indices = diamond_truncation_indices(intermod_order) : indices = full_indices(Np, intermod_order, single_tone = single_tone)
 
     N_terms = length(indices) - 1
-    dc_terms = @variables DC[1:K]
-    d_dc_terms = @variables d_DC[1:K]
-    d2_dc_terms = @variables d2_DC[1:K]
+    basis_id = Threads.atomic_add!(_fourier_basis_counter, 1) + 1
+    dc_label = Symbol(:DC, :_, basis_id)
+    d_dc_label = Symbol(:d_DC, :_, basis_id)
+    d2_dc_label = Symbol(:d2_DC, :_, basis_id)
+    dc_terms = (@variables $dc_label[1:K])[1]
+    d_dc_terms = (@variables $d_dc_label[1:K])[1]
+    d2_dc_terms = (@variables $d2_dc_label[1:K])[1]
     #TODO: bigger system size
     fourier_basis_map = Dict{Num, FourierBasis}()
     for k in 1:K

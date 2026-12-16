@@ -339,13 +339,11 @@ function perturbation_response(h_sys::HarmonicSystem, source_param::Num, paramet
             U[base + 2n - 2] -= amplitude * (Q + im * I)
         end
     end
-    system_unknowns = unknowns(h_sys.system)
+    # Drop the same DC balances that harmonic_equation removed. They belong to the equations
+    # governing the gauge-free states, which are not necessarily in state order.
     keep_rows = trues(length(U))
-    for (k, state) in enumerate(states)
-        dc_coeff = Symbolics.unwrap(h_sys.variable_map[state].dc_coeff)
-        if !any(var -> isequal(var, dc_coeff), system_unknowns)
-            keep_rows[(k - 1) * Nt + 1] = false
-        end
+    for equation_index in h_sys.dc_gauge.equations
+        keep_rows[(equation_index - 1) * Nt + 1] = false
     end
     return U[keep_rows]
 end

@@ -128,21 +128,6 @@ function quadrature_phasor(I, Q)
     return complex(Num(r), Num(s))
 end
 
-# Combine in-phase and quadrature coefficients into a phasor. `Symbolics.coeff` normally
-# returns a symbolic coefficient, and `I + im*Q` is then a single complex valued `Num`, which
-# `substitute` promotes to a `Complex{Num}` when it is used in an expression. A purely
-# numeric coefficient (a DC or constant term) cannot be wrapped that way because
-# `Num(::Complex)` is ambiguous, so build it from its parts instead.
-function quadrature_phasor(I, Q)
-    z = I + 1im*Q
-    z isa Complex || return Num(z)
-    r, s = real(z), imag(z)
-    if r isa Num || s isa Num || r isa SymbolicUtils.BasicSymbolic || s isa SymbolicUtils.BasicSymbolic
-        return Num(Symbolics.unwrap(r) + 1im*Symbolics.unwrap(s))
-    end
-    return complex(Num(r), Num(s))
-end
-
 function fourier_coefficients(h_sys::HarmonicSystem)
     coefficients = Set{Any}()
     for ansatz in h_sys.harmonic_ansatz, v in Symbolics.get_variables(ansatz)
